@@ -1,6 +1,6 @@
 {
   "name": "@shelamkoff/color-picker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Accessible framework-agnostic color picker with EyeDropper support, pure color utilities, and HEX, RGB, HSL, named-color, and OKLCH input",
   "type": "module",
   "sideEffects": [

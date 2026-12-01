@@ -42,7 +42,7 @@ export async function runColorPickerRegressions(ColorPicker) {
   }
 
   function trackDragListeners() {
-    const prototype = HTMLElement.prototype
+    const prototype = EventTarget.prototype
     const addDescriptor = Object.getOwnPropertyDescriptor(prototype, 'addEventListener')
     const removeDescriptor = Object.getOwnPropertyDescriptor(prototype, 'removeEventListener')
     const add = prototype.addEventListener
@@ -100,6 +100,25 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(failure instanceof RangeError, 'Invalid alpha was not rejected')
     control(picker, '.oe-color-btn--apply').click()
     assert(input.value === before && applied.at(-1) === 'rgba(255, 0, 0, 0.25)', 'Rejected open partially replaced the current color')
+  })
+
+  test('invalid options fail at construction', () => {
+    for (const options of [null, [], { onChange: true }, { showRemove: 'false' }]) {
+      let failure
+      try { new ColorPicker(options) } catch (error) { failure = error }
+      assert(failure instanceof TypeError, `Invalid options were accepted: ${JSON.stringify(options)}`)
+    }
+  })
+
+  test('the remove action invokes the host only when enabled', () => {
+    let removed = 0
+    const onRemove = () => { removed++ }
+    const picker = mount({ onRemove })
+    control(picker, '.oe-color-btn--remove').click()
+    assert(removed === 1, 'The remove action did not notify the host')
+
+    const withoutRemove = mount({ onRemove, showRemove: false })
+    assert(!withoutRemove.element.querySelector('.oe-color-btn--remove'), 'showRemove did not omit the remove action')
   })
 
   for (const operation of ['close', 'destroy', 'open']) {
@@ -213,6 +232,60 @@ export async function runColorPickerRegressions(ColorPicker) {
     const picker = mount({ onChange: () => changed++ })
     pointer(control(picker, '.oe-color-hue'), 'pointerdown', { button: 2, buttons: 2 })
     assert(changed === 0, 'Right mouse button changed the color')
+  })
+
+  test('a second touch cannot take control of an active color drag', () => {
+    const changed = []
+    const picker = mount({ onChange: color => changed.push(color) })
+    const hue = control(picker, '.oe-color-hue')
+    const alpha = control(picker, '.oe-color-alpha')
+    const primary = { pointerType: 'touch', pointerId: 1, isPrimary: true }
+    const secondary = { pointerType: 'touch', pointerId: 2, isPrimary: false }
+    const rect = hue.getBoundingClientRect()
+
+    pointer(hue, 'pointerdown', primary)
+    pointer(alpha, 'pointerdown', secondary)
+    pointer(alpha, 'pointerup', secondary)
+    pointer(hue, 'pointermove', { ...primary, clientX: rect.left + rect.width / 3 })
+    pointer(hue, 'pointerup', primary)
+
+    assert(JSON.stringify(changed) === JSON.stringify(['rgb(0, 255, 255)', 'rgb(0, 255, 0)']),
+      `The primary pointer lost control or the second pointer changed opacity: ${changed.join(' | ')}`)
+  })
+
+  test('the saturation, brightness and opacity controls expose and apply keyboard and pointer selections', () => {
+    const changed = []
+    const picker = mount({ onChange: color => changed.push(color) })
+    const sv = control(picker, '.oe-color-sv')
+    press(sv, 'Home')
+    press(sv, 'ArrowDown', { shiftKey: true })
+    assert(sv.getAttribute('aria-valuetext') === 'Saturation 0%, brightness 90%', 'The keyboard did not update both SV coordinates')
+
+    const alpha = control(picker, '.oe-color-alpha')
+    pointer(alpha, 'pointerdown')
+    pointer(alpha, 'pointerup')
+    assert(alpha.getAttribute('aria-valuenow') === '50', 'The opacity value did not track the pointer')
+    assert(changed.at(-1) === 'rgba(230, 230, 230, 0.5)', 'The opacity action altered or discarded the RGB channels')
+  })
+
+  test('the saturation and brightness plane maps a pointer to both color coordinates', () => {
+    const changed = []
+    const picker = mount({ onChange: color => changed.push(color) })
+    const sv = control(picker, '.oe-color-sv')
+    const { left, top, width, height } = sv.getBoundingClientRect()
+    pointer(sv, 'pointerdown', { clientX: left + width / 2, clientY: top + height * 0.4 })
+    pointer(sv, 'pointerup')
+    assert(sv.getAttribute('aria-valuetext') === 'Saturation 50%, brightness 60%', 'The two axes did not follow the pointer')
+    assert(changed.at(-1) === 'rgb(153, 77, 77)', 'The color does not match the selected point')
+  })
+
+  test('the hue keyboard wraps at red and supports coarse steps and endpoints', () => {
+    const picker = mount()
+    const hue = control(picker, '.oe-color-hue')
+    for (const [key, expected] of [['PageDown', '350'], ['PageUp', '0'], ['End', '359'], ['ArrowRight', '0'], ['Home', '0']]) {
+      press(hue, key)
+      assert(hue.getAttribute('aria-valuenow') === expected, `Unexpected hue after ${key}`)
+    }
   })
 
   test('invalid input cannot apply a previous color through either action', () => {

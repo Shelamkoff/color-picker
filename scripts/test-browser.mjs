@@ -96,6 +96,45 @@ try {
   await page.mouse.move(hueRect.x + hueRect.width * 0.75, hueRect.y + hueRect.height / 2)
   assert.equal(await page.locator('#value').textContent(), 'rgb(0, 255, 255)', 'Released pointer must not keep changing the color')
 
+  const remount = await page.evaluateHandle(async () => {
+    const { ColorPicker } = await import('/index.js')
+    const host = document.createElement('div')
+    host.id = 'remount-fixture'
+    host.style.cssText = 'position:fixed; z-index:999; top:10px; left:10px'
+    document.body.append(host)
+    const colors = []
+    const picker = new ColorPicker({
+      onChange(color) {
+        colors.push(color)
+        if (colors.length === 1) picker.element.remove()
+      },
+    })
+    picker.element.style.cssText = 'position:static; transform:none'
+    host.append(picker.element)
+    picker.open('red')
+    return { picker, host, colors }
+  })
+  try {
+    const host = page.locator('#remount-fixture')
+    const hue = await host.getByRole('slider', { name: 'Hue' }).boundingBox()
+    assert.ok(hue)
+    await page.mouse.move(hue.x + hue.width / 2, hue.y + hue.height / 2)
+    await page.mouse.down()
+    await page.mouse.up()
+    await remount.evaluate(({ picker, host }) => host.append(picker.element))
+    const alpha = await host.getByRole('slider', { name: 'Opacity' }).boundingBox()
+    assert.ok(alpha)
+    await page.mouse.click(alpha.x + alpha.width / 2, alpha.y + alpha.height / 2)
+    assert.deepEqual(await remount.evaluate(({ colors }) => colors), ['rgb(0, 255, 255)', 'rgba(0, 255, 255, 0.5)'],
+      'A pointer released while the picker was detached must not block a new drag after reattachment')
+  } finally {
+    await remount.evaluate(({ picker, host }) => {
+      picker.destroy()
+      host.remove()
+    })
+    await remount.dispose()
+  }
+
   for (const width of [1000, 375, 320]) {
     await page.setViewportSize({ width, height: 812 })
     const panel = await picker.boundingBox()
@@ -107,6 +146,31 @@ try {
   assert.deepEqual(errors, [], 'Demo emitted an unexpected page error')
   console.log(`${engineName}: trusted pointer input, keyboard, color precision, validation, demo visibility and mobile layout PASS`)
   await page.close()
+
+  const restrictedPage = await browser.newPage()
+  try {
+    const url = `${origin}/strict-consumer`
+    await restrictedPage.route(url, route => route.fulfill({
+      contentType: 'text/html',
+      headers: { 'content-security-policy': "require-trusted-types-for 'script'; trusted-types 'none'" },
+      body: '<!doctype html><html lang="en"><title>Strict consumer</title><body></body></html>',
+    }))
+    await restrictedPage.goto(url)
+    const applied = await restrictedPage.evaluate(async () => {
+      const { ColorPicker } = await import('/index.js')
+      const colors = []
+      const picker = new ColorPicker({ onApply: color => colors.push(color) })
+      document.body.append(picker.element)
+      picker.open('rebeccapurple')
+      picker.element.querySelector('[aria-label="Apply color"]').click()
+      picker.destroy()
+      return colors
+    })
+    assert.deepEqual(applied, ['rgb(102, 51, 153)'], 'A strict Trusted Types policy must allow the picker to render and apply a color')
+    console.log(`${engineName}: strict Trusted Types consumer PASS`)
+  } finally {
+    await restrictedPage.close()
+  }
 } finally {
   await browser?.close()
   if (server.exitCode === null && server.signalCode === null) {

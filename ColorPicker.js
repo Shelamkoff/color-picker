@@ -3,9 +3,10 @@ import {
   formatColor, roundAlpha, parseColorInput,
 } from './colorMath.js'
 
-const ICON_EYEDROPPER = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 7l6 6"/><path d="M4 16l11.7 -11.7a1 1 0 0 1 1.4 0l2.6 2.6a1 1 0 0 1 0 1.4l-11.7 11.7h-4v-4z"/></svg>'
-const ICON_CHECK = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5l10 -10"/></svg>'
-const ICON_REMOVE = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6l-12 12"/><path d="M6 6l12 12"/></svg>'
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const ICON_EYEDROPPER = 'M11 7l6 6 M4 16l11.7 -11.7a1 1 0 0 1 1.4 0l2.6 2.6a1 1 0 0 1 0 1.4l-11.7 11.7h-4v-4z'
+const ICON_CHECK = 'M5 12l5 5l10 -10'
+const ICON_REMOVE = 'M18 6l-12 12 M6 6l12 12'
 
 /**
  * @param {string} tag
@@ -18,6 +19,22 @@ function ce(tag, className, attrs) {
   if (className) el.className = className
   if (attrs) for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
   return el
+}
+
+/** @param {HTMLElement} button @param {string} pathData @param {string} [size] */
+function appendIcon(button, pathData, size = '16') {
+  const document = button.ownerDocument
+  const icon = document.createElementNS(SVG_NS, 'svg')
+  const attributes = {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+    stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round',
+    'stroke-linejoin': 'round', 'aria-hidden': 'true',
+  }
+  for (const [name, value] of Object.entries(attributes)) icon.setAttribute(name, value)
+  const path = document.createElementNS(SVG_NS, 'path')
+  path.setAttribute('d', pathData)
+  icon.append(path)
+  button.append(icon)
 }
 
 /**
@@ -50,6 +67,7 @@ export class ColorPicker {
   #destroyed = false
   #isOpen = false
   #inputDirty = false
+  #alphaGradientColor = ''
   /** @type {(() => void) | null} */
   #stopDrag = null
   #asyncVersion = 0
@@ -222,7 +240,7 @@ export class ColorPicker {
     // Eyedropper
     const eyedropperBtn = ce('button', 'oe-color-btn oe-color-btn--eyedropper', { type: 'button' })
     eyedropperBtn.setAttribute('aria-label', 'Pick color from screen')
-    eyedropperBtn.innerHTML = ICON_EYEDROPPER
+    appendIcon(eyedropperBtn, ICON_EYEDROPPER)
     // @ts-ignore — EyeDropper Web API
     if (typeof window.EyeDropper !== 'function') eyedropperBtn.style.display = 'none'
     eyedropperBtn.addEventListener('click', (e) => {
@@ -233,7 +251,7 @@ export class ColorPicker {
     // Apply
     const applyBtn = ce('button', 'oe-color-btn oe-color-btn--apply', { type: 'button' })
     applyBtn.setAttribute('aria-label', 'Apply color')
-    applyBtn.innerHTML = ICON_CHECK
+    appendIcon(applyBtn, ICON_CHECK)
     applyBtn.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation()
       this.#applyFromInput()
@@ -243,7 +261,7 @@ export class ColorPicker {
     if (this.#options.showRemove !== false) {
       const removeBtn = ce('button', 'oe-color-btn oe-color-btn--remove', { type: 'button' })
       removeBtn.setAttribute('aria-label', 'Remove color')
-      removeBtn.innerHTML = ICON_REMOVE
+      appendIcon(removeBtn, ICON_REMOVE, '14')
       removeBtn.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation()
         if (!this.#isOpen) return
@@ -296,8 +314,11 @@ export class ColorPicker {
 
     const { r, g, b } = hsvToRgb(this.#hue, this.#sat, this.#val)
     const rgbStr = `${r}, ${g}, ${b}`
-    this.#alphaBar.style.background =
-      `linear-gradient(to right, rgba(${rgbStr}, 0), rgb(${rgbStr})), var(--oe-checker)`
+    if (rgbStr !== this.#alphaGradientColor) {
+      this.#alphaGradientColor = rgbStr
+      this.#alphaBar.style.background =
+        `linear-gradient(to right, rgba(${rgbStr}, 0), rgb(${rgbStr})), var(--oe-checker)`
+    }
 
     this.#svCursor.style.borderColor = (this.#val > 0.6 && this.#sat < 0.4) ? '#333' : '#fff'
     this.#previewEl.style.setProperty('--oe-preview-color', `rgba(${rgbStr}, ${this.#alpha})`)
@@ -306,7 +327,7 @@ export class ColorPicker {
       this.#inputDirty = false
       this.#colorInput.removeAttribute('aria-invalid')
     }
-    this.#formatBtn.textContent = this.#colorFormat
+    if (this.#formatBtn.textContent !== this.#colorFormat) this.#formatBtn.textContent = this.#colorFormat
   }
 
   #toCss() {
@@ -455,13 +476,13 @@ export class ColorPicker {
    * @param {PointerEvent} e
    */
   #startDrag(handler, e) {
-    if (!this.#isOpen || this.#destroyed) return
+    if (!this.#isOpen || this.#destroyed || this.#stopDrag) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
-    this.#stopDrag?.()
     const target = /** @type {HTMLElement} */ (e.currentTarget)
-    const view = target.ownerDocument.defaultView
+    const ownerDocument = target.ownerDocument
+    const view = ownerDocument.defaultView
     const pointerId = e.pointerId
     let active = true
     const update = (/** @type {PointerEvent} */ event) => {
@@ -482,9 +503,9 @@ export class ColorPicker {
       if (!active) return
       active = false
       target.removeEventListener('pointermove', onMove)
-      target.removeEventListener('pointerup', onUp)
-      target.removeEventListener('pointercancel', onUp)
-      target.removeEventListener('lostpointercapture', onUp)
+      ownerDocument.removeEventListener('pointerup', onUp, true)
+      ownerDocument.removeEventListener('pointercancel', onUp, true)
+      ownerDocument.removeEventListener('lostpointercapture', onUp, true)
       view?.removeEventListener('blur', stop)
       if (this.#stopDrag === stop) this.#stopDrag = null
       try {
@@ -493,9 +514,10 @@ export class ColorPicker {
     }
     this.#stopDrag = stop
     target.addEventListener('pointermove', onMove)
-    target.addEventListener('pointerup', onUp)
-    target.addEventListener('pointercancel', onUp)
-    target.addEventListener('lostpointercapture', onUp)
+    // Removing the slider during a drag can retarget pointer events to the document.
+    ownerDocument.addEventListener('pointerup', onUp, true)
+    ownerDocument.addEventListener('pointercancel', onUp, true)
+    ownerDocument.addEventListener('lostpointercapture', onUp, true)
     view?.addEventListener('blur', stop)
     target.focus({ preventScroll: true })
     if (!active) return
