@@ -18,6 +18,7 @@ const options: ColorPickerOptions = {
     void [value, accepted]
   },
   showRemove: false,
+  ownerDocument: document,
 }
 const picker = new ColorPicker(options)
 picker.open('#ff000080', 0.5)
@@ -42,3 +43,6 @@ formatColor(0, 1, 1, 1, 'LAB')
 picker.open('#fff', '0.5')
 // @ts-expect-error Format names are immutable.
 COLOR_FORMATS.push('RGB')
+
+// @ts-expect-error The owning DOM realm must be a Document.
+new ColorPicker({ ownerDocument: document.body })

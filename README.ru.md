@@ -78,6 +78,7 @@ picker.open('#3366ffcc')
 | `onRemove` | `() => void` | пустая функция | Вызывается после нажатия кнопки удаления цвета. |
 | `onFormatChange` | `(color: string, format: ColorFormat) => void` | пустая функция | Вызывается при смене формата вывода. |
 | `showRemove` | `boolean` | `true` | Показывает или скрывает действие удаления. |
+| `ownerDocument` | `Document` | Текущий документ | Создаёт элементы и использует браузерные API указанного документа, в том числе same-origin iframe. |
 
 ## API экземпляра
 

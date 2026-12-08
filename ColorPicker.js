@@ -9,12 +9,13 @@ const ICON_CHECK = 'M5 12l5 5l10 -10'
 const ICON_REMOVE = 'M18 6l-12 12 M6 6l12 12'
 
 /**
+ * @param {Document} document
  * @param {string} tag
  * @param {string} [className]
  * @param {Record<string, string>} [attrs]
  * @returns {HTMLElement}
  */
-function ce(tag, className, attrs) {
+function createElement(document, tag, className, attrs) {
   const el = document.createElement(tag)
   if (className) el.className = className
   if (attrs) for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
@@ -44,6 +45,7 @@ function appendIcon(button, pathData, size = '16') {
  *   onChange?: (cssColor: string) => void,
  *   onFormatChange?: (formatted: string, format: import('./colorMath.js').ColorFormat) => void,
  *   showRemove?: boolean,
+ *   ownerDocument?: Document,
  * }} ColorPickerOptions
  */
 
@@ -73,7 +75,8 @@ export class ColorPicker {
   #asyncVersion = 0
   /** @type {AbortController | null} */
   #eyeDropperController = null
-  #listenerController = new AbortController()
+  /** @type {AbortController} */
+  #listenerController
 
   // DOM refs
   /** @type {HTMLElement | null} */ #svArea = null
@@ -91,6 +94,7 @@ export class ColorPicker {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
       throw new TypeError('ColorPicker options must be an object')
     }
+    options = { ...options }
     for (const callback of ['onApply', 'onRemove', 'onChange', 'onFormatChange']) {
       if (options[callback] !== undefined && typeof options[callback] !== 'function') {
         throw new TypeError(`ColorPicker ${callback} must be a function`)
@@ -99,8 +103,14 @@ export class ColorPicker {
     if (options.showRemove !== undefined && typeof options.showRemove !== 'boolean') {
       throw new TypeError('ColorPicker showRemove must be a boolean')
     }
-    this.#options = { ...options }
-    this.#el = this.#build()
+    const ownerDocument = options.ownerDocument === undefined ? globalThis.document : options.ownerDocument
+    if (!ownerDocument || ownerDocument.nodeType !== 9 || typeof ownerDocument.createElement !== 'function') {
+      throw new TypeError('ColorPicker requires an ownerDocument')
+    }
+    this.#options = options
+    const Controller = ownerDocument.defaultView?.AbortController ?? AbortController
+    this.#listenerController = new Controller()
+    this.#el = this.#build(ownerDocument)
   }
 
   /** @returns {HTMLElement} */
@@ -153,7 +163,10 @@ export class ColorPicker {
     this.#stopDrag = null
   }
 
-  #build() {
+  /** @param {Document} document */
+  #build(document) {
+    const ce = (/** @type {string} */ tag, /** @type {string} */ className, /** @type {Record<string, string>} */ attrs = {}) =>
+      createElement(document, tag, className, attrs)
     const root = ce('div', 'oe-color-dropdown')
     root.style.display = 'none'
     root.setAttribute('role', 'dialog')
@@ -242,7 +255,7 @@ export class ColorPicker {
     eyedropperBtn.setAttribute('aria-label', 'Pick color from screen')
     appendIcon(eyedropperBtn, ICON_EYEDROPPER)
     // @ts-ignore — EyeDropper Web API
-    if (typeof window.EyeDropper !== 'function') eyedropperBtn.style.display = 'none'
+    if (typeof document.defaultView?.EyeDropper !== 'function') eyedropperBtn.style.display = 'none'
     eyedropperBtn.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation()
       void this.#pickFromScreen()
@@ -277,16 +290,18 @@ export class ColorPicker {
   }
 
   async #pickFromScreen() {
+    const view = this.#el.ownerDocument.defaultView
     // @ts-ignore — EyeDropper Web API
-    if (!this.#isOpen || typeof window.EyeDropper !== 'function') return
+    const EyeDropper = view?.EyeDropper
+    if (!this.#isOpen || typeof EyeDropper !== 'function') return
     this.#eyeDropperController?.abort()
-    const controller = new AbortController()
+    const Controller = view?.AbortController ?? AbortController
+    const controller = new Controller()
     this.#eyeDropperController = controller
     const asyncVersion = ++this.#asyncVersion
     let result
     try {
-      // @ts-ignore — EyeDropper Web API
-      const dropper = new window.EyeDropper()
+      const dropper = new EyeDropper()
       result = await dropper.open({ signal: controller.signal })
     } catch {
       return

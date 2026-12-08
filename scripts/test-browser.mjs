@@ -147,6 +147,64 @@ try {
   console.log(`${engineName}: trusted pointer input, keyboard, color precision, validation, demo visibility and mobile layout PASS`)
   await page.close()
 
+  const frameResult = await (async () => {
+    const page = await browser.newPage()
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.goto(`${origin}/test/browser/lifecycle.html?frame-owner`)
+      const result = await page.evaluate(async () => {
+        const { ColorPicker } = await import('/index.js')
+        const frame = document.createElement('iframe')
+        document.body.append(frame)
+        const ownerDocument = frame.contentDocument
+        const view = frame.contentWindow
+        const requests = []
+        const applied = []
+        const changed = []
+        let picker
+        try {
+          Object.defineProperty(view, 'EyeDropper', { configurable: true, value: class {
+            open({ signal }) {
+              return new Promise(resolve => requests.push({ signal, resolve }))
+            }
+          } })
+          picker = new ColorPicker({
+            ownerDocument, onApply: color => applied.push(color), onChange: color => changed.push(color),
+          })
+          ownerDocument.body.append(picker.element)
+          picker.open('#ff0000')
+          const controls = [...picker.element.querySelectorAll('*')]
+          const correctRealm = picker.element.ownerDocument === ownerDocument
+            && controls.every(node => node.ownerDocument === ownerDocument && node instanceof view.Element)
+          const input = picker.element.querySelector('.oe-color-hex')
+          input.value = '#00ff00'
+          input.dispatchEvent(new view.Event('input', { bubbles: true }))
+          input.dispatchEvent(new view.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+          picker.element.querySelector('.oe-color-btn--eyedropper').click()
+          if (requests.length !== 1) throw new Error('EyeDropper did not use the frame window')
+          const ownSignal = requests[0].signal instanceof view.AbortSignal
+          picker.close()
+          const aborted = requests[0].signal.aborted
+          requests[0].resolve({ sRGBHex: '#0000ff' })
+          await Promise.resolve()
+          await Promise.resolve()
+          const apply = picker.element.querySelector('.oe-color-btn--apply')
+          picker.destroy()
+          apply.click()
+          return { correctRealm, ownSignal, aborted, applied, changed, connected: picker.element.isConnected }
+        } finally { picker?.destroy(); frame.remove() }
+      })
+      assert.deepEqual(errors, [], 'frame-owned picker emitted a page error')
+      return result
+    } finally { await page.close() }
+  })()
+  assert.deepEqual(frameResult, {
+    correctRealm: true, ownSignal: true, aborted: true,
+    applied: ['rgb(0, 255, 0)'], changed: ['rgb(0, 255, 0)'], connected: false,
+  })
+  console.log(`${engineName}: same-origin iframe ownership, input and EyeDropper cancellation PASS`)
+
   const restrictedPage = await browser.newPage()
   try {
     const url = `${origin}/strict-consumer`

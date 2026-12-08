@@ -78,6 +78,7 @@ The default stylesheet positions the picker as an absolute dropdown below a posi
 | `onRemove` | `() => void` | no-op | Runs when the Remove button is pressed. |
 | `onFormatChange` | `(color: string, format: ColorFormat) => void` | no-op | Runs after the user switches the output format. |
 | `showRemove` | `boolean` | `true` | Shows or hides the Remove action. |
+| `ownerDocument` | `Document` | Current document | Creates controls and uses browser APIs in this document, including a same-origin iframe. |
 
 ## Instance API
 

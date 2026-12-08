@@ -5,6 +5,7 @@
  *   onChange?: (cssColor: string) => void,
  *   onFormatChange?: (formatted: string, format: import('./colorMath.js').ColorFormat) => void,
  *   showRemove?: boolean,
+ *   ownerDocument?: Document,
  * }} ColorPickerOptions
  */
 /**
@@ -32,4 +33,5 @@ export type ColorPickerOptions = {
     onChange?: (cssColor: string) => void;
     onFormatChange?: (formatted: string, format: import('./colorMath.js').ColorFormat) => void;
     showRemove?: boolean;
+    ownerDocument?: Document;
 };
