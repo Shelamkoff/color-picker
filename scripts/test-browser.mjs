@@ -69,6 +69,8 @@ try {
   const open = page.getByRole('button', { name: 'Open picker', exact: true })
 
   assert.equal(await picker.isVisible(), true)
+  assert.equal(await picker.evaluate(el => getComputedStyle(el).boxShadow), 'none')
+  assert.equal(await input.evaluate(el => getComputedStyle(el).borderWidth), '0px')
   await input.fill('#123456')
   await format.click()
   await format.click()
@@ -76,6 +78,18 @@ try {
   assert.equal(await page.locator('#value').textContent(), 'rgb(18, 52, 86)')
   await input.fill('not a color')
   assert.equal(await input.getAttribute('aria-invalid'), 'true')
+  const fieldPaint = () => input.evaluate(el => {
+    const { backgroundColor, borderColor, outline } = getComputedStyle(el)
+    return { backgroundColor, borderColor, outline }
+  })
+  await input.press('Tab')
+  const invalid = await fieldPaint()
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await input.evaluate(el => el.matches(':focus-visible')), true)
+  const focused = await fieldPaint()
+  assert.match(invalid.outline, /solid/)
+  assert.equal(focused.outline, invalid.outline, 'Keep the error visible on focus')
+  assert.notDeepEqual(focused, invalid, 'Show keyboard focus even for invalid input')
   await input.fill('#ff0000')
   assert.equal(await input.getAttribute('aria-invalid'), null)
 

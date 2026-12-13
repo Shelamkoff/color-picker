@@ -238,7 +238,8 @@ export class ColorPicker {
     this.#colorInput.setAttribute('aria-label', 'Color value')
     this.#colorInput.addEventListener('keydown', (e) => {
       e.stopPropagation()
-      if (!this.#isOpen || e.isComposing) return
+      // Some IMEs report the commit key after isComposing has already cleared.
+      if (!this.#isOpen || e.isComposing || e.keyCode === 229) return
       if (e.key === 'Enter') {
         e.preventDefault()
         this.#applyFromInput()
@@ -270,6 +271,11 @@ export class ColorPicker {
       this.#applyFromInput()
     }, { signal: this.#listenerController.signal })
 
+    const value = ce('div', 'oe-color-value')
+    value.append(this.#previewEl, this.#formatBtn, this.#colorInput)
+    const actions = ce('div', 'oe-color-actions')
+    actions.append(eyedropperBtn, applyBtn)
+
     // Remove
     if (this.#options.showRemove !== false) {
       const removeBtn = ce('button', 'oe-color-btn oe-color-btn--remove', { type: 'button' })
@@ -280,10 +286,9 @@ export class ColorPicker {
         if (!this.#isOpen) return
         this.#options.onRemove?.()
       }, { signal: this.#listenerController.signal })
-      bottom.append(this.#previewEl, this.#formatBtn, this.#colorInput, eyedropperBtn, applyBtn, removeBtn)
-    } else {
-      bottom.append(this.#previewEl, this.#formatBtn, this.#colorInput, eyedropperBtn, applyBtn)
+      actions.append(removeBtn)
     }
+    bottom.append(value, actions)
 
     root.append(this.#svArea, this.#hueBar, this.#alphaBar, bottom)
     return root

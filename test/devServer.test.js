@@ -69,15 +69,21 @@ test('demo server does not expose hidden files or traversal outside its root', a
 
 test('demo server rejects symlinks to hidden files or outside its root', async t => {
   const { get, root, fixture } = await startServer(t)
+  let paths = ['/hidden.txt', '/outside.txt']
   try {
     await symlink(join(fixture, 'private.txt'), join(root, 'outside.txt'))
     await symlink(join(root, '.git/config'), join(root, 'hidden.txt'))
   } catch (error) {
     if (process.platform !== 'win32' || error.code !== 'EPERM') throw error
-    t.skip('Creating symlinks requires Windows Developer Mode or elevated privileges')
-    return
+    // Keep both targets reachable through directory junctions without file symlinks.
+    const external = join(fixture, 'external')
+    await mkdir(external)
+    await copyFile(join(fixture, 'private.txt'), join(external, 'private.txt'))
+    await symlink(external, join(root, 'outside'), 'junction')
+    await symlink(join(root, '.git'), join(root, 'hidden'), 'junction')
+    paths = ['/hidden/config', '/outside/private.txt']
   }
-  for (const path of ['/hidden.txt', '/outside.txt']) {
+  for (const path of paths) {
     assert.equal((await get(path)).status, 404, path)
   }
 })

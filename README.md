@@ -29,6 +29,8 @@ import '@shelamkoff/color-picker/styles.css'
 
 `colorPickerStylesUrl` is also exported when a host needs to create a `<link>` element at runtime.
 
+In development, Vite resolves the CSS asset with `?url` even when dependencies are prebundled. For bundlers without `?url` support, use the standard ESM entry and import `@shelamkoff/color-picker/styles.css` directly.
+
 ## Quick start
 
 Add an inline mount point:

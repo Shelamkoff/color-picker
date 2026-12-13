@@ -1,6 +1,6 @@
 {
   "name": "@shelamkoff/color-picker",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Accessible framework-agnostic color picker with EyeDropper support, pure color utilities, and HEX, RGB, HSL, named-color, and OKLCH input",
   "type": "module",
   "sideEffects": [
@@ -9,6 +9,11 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "development": {
+        "browser": {
+          "module": "./dist/development.js"
+        }
+      },
       "import": "./dist/index.js"
     },
     "./color-math": {
@@ -27,7 +32,7 @@
   "scripts": {
     "build": "node scripts/build-package.mjs",
     "demo": "node scripts/dev-server.mjs /demo.html",
-    "test": "node --test test/*.test.js",
+    "test": "node scripts/run-node-tests.mjs test .test.js",
     "test:package": "node scripts/test-package.mjs",
     "prepublishOnly": "npm test",
     "prepack": "npm run build",

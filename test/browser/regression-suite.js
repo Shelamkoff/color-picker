@@ -402,6 +402,18 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied === 0, 'IME composition confirmation applied the color')
   })
 
+  test('IME keys with keyCode 229 cannot apply or close the picker', () => {
+    let applied = 0
+    const picker = mount({ onApply: () => applied++ })
+    const input = control(picker, '.oe-color-hex')
+    press(input, 'Enter', { isComposing: false, keyCode: 229 })
+    assert(applied === 0, 'IME Enter applied the color')
+    press(input, 'Escape', { isComposing: false, keyCode: 229 })
+    assert(picker.element.style.display !== 'none', 'IME Escape closed the picker')
+    press(input, 'Enter')
+    assert(applied === 1, 'Enter after composition should apply the color')
+  })
+
   for (const selector of ['.oe-color-sv', '.oe-color-hue', '.oe-color-alpha', '.oe-color-format', '.oe-color-hex', '.oe-color-btn--apply', '.oe-color-btn--remove']) {
     test(`Escape closes the picker from ${selector}`, () => {
       const picker = mount()
