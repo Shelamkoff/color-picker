@@ -44,3 +44,22 @@ test('ColorPicker lifecycle and input behavior in a simulated DOM', async t => {
     }
   }
 })
+
+test('a picker shields its host from pointer focus changes except on the editable value', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  t.after(() => window.happyDOM.close())
+  assert.throws(() => new ColorPicker({ ownerDocument: null }), /ownerDocument/)
+  const picker = new ColorPicker({ ownerDocument: window.document })
+  window.document.body.append(picker.element)
+  const down = node => node.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  const targets = []
+  window.document.body.addEventListener('mousedown', event => targets.push(event.target))
+  const input = picker.element.querySelector('input[type=text]')
+  const button = picker.element.querySelector('button')
+  assert.equal(down(input), true)
+  assert.equal(down(button), false)
+  assert.deepEqual(targets, [input])
+  picker.destroy()
+  assert.equal(down(button), true)
+})

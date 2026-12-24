@@ -178,7 +178,7 @@ export class ColorPicker {
       e.stopPropagation()
     }, { signal: this.#listenerController.signal })
     root.addEventListener('keydown', (e) => {
-      if (!this.#isOpen || e.key !== 'Escape' || e.isComposing) return
+      if (!this.#isOpen || e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
       e.preventDefault()
       e.stopPropagation()
       this.close()

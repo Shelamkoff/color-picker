@@ -395,6 +395,18 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied.at(-1) === 'rgb(18, 52, 86)', 'Invalid input left the picker unusable')
   })
 
+  test('IME Escape on a toolbar control leaves the current draft open', () => {
+    const picker = mount()
+    const apply = control(picker, '.oe-color-btn--apply')
+    const composing = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    Object.defineProperty(composing, 'keyCode', { value: 229 })
+    apply.dispatchEvent(composing)
+    assert(!composing.defaultPrevented, 'Picker consumed the IME key')
+    assert(picker.element.style.display !== 'none', 'IME Escape discarded the draft')
+    press(apply, 'Escape')
+    assert(picker.element.style.display === 'none', 'Escape after composition must close the picker')
+  })
+
   test('composition Enter does not apply a color', () => {
     let applied = 0
     const picker = mount({ onApply: () => applied++ })
