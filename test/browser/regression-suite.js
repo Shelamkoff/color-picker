@@ -395,6 +395,27 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied.at(-1) === 'rgb(18, 52, 86)', 'Invalid input left the picker unusable')
   })
 
+  test('sliders respect host shortcuts, canceled events and IME confirmation', () => {
+    const changes = []
+    const picker = mount({ onChange: color => changes.push(color) })
+    for (const selector of ['.oe-color-hue', '.oe-color-sv', '.oe-color-alpha']) {
+      const slider = control(picker, selector)
+      for (const flags of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }, { keyCode: 229 }]) {
+        const event = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true, ...flags })
+        if (flags.keyCode) Object.defineProperty(event, 'keyCode', { value: flags.keyCode })
+        slider.dispatchEvent(event)
+        assert(!event.defaultPrevented, selector + ' consumed a host or IME shortcut')
+      }
+      const handled = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+      handled.preventDefault()
+      slider.dispatchEvent(handled)
+      assert(changes.length === 0, selector + ' changed the color')
+    }
+    const hue = control(picker, '.oe-color-hue')
+    press(hue, 'ArrowRight', { shiftKey: true })
+    assert(changes.length === 1 && hue.getAttribute('aria-valuenow') === '10', 'Shift step changed')
+  })
+
   test('IME Escape on a toolbar control leaves the current draft open', () => {
     const picker = mount()
     const apply = control(picker, '.oe-color-btn--apply')

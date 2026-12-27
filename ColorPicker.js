@@ -178,7 +178,7 @@ export class ColorPicker {
       e.stopPropagation()
     }, { signal: this.#listenerController.signal })
     root.addEventListener('keydown', (e) => {
-      if (!this.#isOpen || e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
+      if (e.key !== 'Escape' || !this.#canHandleKey(e)) return
       e.preventDefault()
       e.stopPropagation()
       this.close()
@@ -237,9 +237,8 @@ export class ColorPicker {
     this.#colorInput.spellcheck = false
     this.#colorInput.setAttribute('aria-label', 'Color value')
     this.#colorInput.addEventListener('keydown', (e) => {
+      if (!this.#canHandleKey(e)) return
       e.stopPropagation()
-      // Some IMEs report the commit key after isComposing has already cleared.
-      if (!this.#isOpen || e.isComposing || e.keyCode === 229) return
       if (e.key === 'Enter') {
         e.preventDefault()
         this.#applyFromInput()
@@ -429,8 +428,16 @@ export class ColorPicker {
   }
 
   /** @param {KeyboardEvent} e */
+  #canHandleKey(e) {
+    // Shift changes the step. Other modifiers belong to the browser or host.
+    // IMEs can report the commit key after isComposing has already cleared.
+    return this.#isOpen && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229
+      && !e.altKey && !e.ctrlKey && !e.metaKey
+  }
+
+  /** @param {KeyboardEvent} e */
   #handleSvKeydown = (e) => {
-    if (!this.#isOpen) return
+    if (!this.#canHandleKey(e)) return
     const step = e.shiftKey ? 0.1 : 0.01
     let handled = true
     switch (e.key) {
@@ -447,7 +454,7 @@ export class ColorPicker {
 
   /** @param {KeyboardEvent} e */
   #handleHueKeydown = (e) => {
-    if (!this.#isOpen) return
+    if (!this.#canHandleKey(e)) return
     const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 10 : 1
     let handled = true
     switch (e.key) {
@@ -466,7 +473,7 @@ export class ColorPicker {
 
   /** @param {KeyboardEvent} e */
   #handleAlphaKeydown = (e) => {
-    if (!this.#isOpen) return
+    if (!this.#canHandleKey(e)) return
     const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 0.1 : 0.01
     let handled = true
     switch (e.key) {

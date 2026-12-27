@@ -48,7 +48,7 @@ try {
   execFileSync(process.execPath, ['runtime.mjs'], { cwd: consumer, stdio: 'inherit' })
   for (const resolution of ['NodeNext', 'Bundler']) {
     execFileSync(process.execPath, [
-      compiler, '--noEmit', '--strict', '--target', 'ES2022',
+      compiler, '--noEmit', '--strict', '--noUncheckedSideEffectImports', '--target', 'ES2022',
       '--module', resolution === 'NodeNext' ? 'NodeNext' : 'ESNext',
       '--moduleResolution', resolution, 'consumer.ts',
     ], { cwd: consumer, stdio: 'inherit' })
@@ -56,7 +56,7 @@ try {
   }
 
   execFileSync(process.execPath, [
-    compiler, '--noEmit', '--strict', '--target', 'ES2022', '--lib', 'ES2022',
+    compiler, '--noEmit', '--strict', '--noUncheckedSideEffectImports', '--target', 'ES2022', '--lib', 'ES2022',
     '--module', 'NodeNext', '--moduleResolution', 'NodeNext', 'math-only.ts',
   ], { cwd: consumer, stdio: 'inherit' })
   console.log('Color-math declarations without DOM types: PASS')

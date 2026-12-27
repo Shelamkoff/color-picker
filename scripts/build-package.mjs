@@ -7,7 +7,7 @@ const files = [
   'ColorPicker.js', 'ColorPicker.d.ts',
   'colorMath.js', 'colorMath.d.ts',
   'namedColors.js', 'oklch.js',
-  'colorPicker.css',
+  'colorPicker.css', 'styles.d.ts',
 ]
 
 await rm(dist, { recursive: true, force: true })

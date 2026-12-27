@@ -1,3 +1,4 @@
+import '@shelamkoff/color-picker/styles.css'
 import {
   ColorPicker,
   COLOR_FORMATS,
