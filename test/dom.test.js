@@ -63,3 +63,45 @@ test('a picker shields its host from pointer focus changes except on the editabl
   picker.destroy()
   assert.equal(down(button), true)
 })
+
+test('picker reads class options once, including the owner document and prototype callbacks', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  t.after(() => window.happyDOM.close())
+  let reads = 0
+  const applied = []
+  class Settings {
+    #results = applied
+    get ownerDocument() { reads++; return window.document }
+    get showRemove() { return false }
+    onApply(value) { this.#results.push(value) }
+  }
+  const picker = new ColorPicker(new Settings())
+  t.after(() => picker.destroy())
+  window.document.body.append(picker.element)
+  picker.open('#ff0000')
+  picker.element.querySelector('.oe-color-btn--apply').click()
+  assert.equal(picker.element.ownerDocument, window.document)
+  assert.equal(reads, 1)
+  assert.equal(picker.element.querySelector('.oe-color-btn--remove'), null)
+  assert.deepEqual(applied, ['rgb(255, 0, 0)'])
+})
+
+test('own option methods retain their original settings snapshot', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  t.after(() => window.happyDOM.close())
+  const calls = []
+  const settings = {
+    ownerDocument: window.document,
+    label: 'preview',
+    onApply(value) { calls.push([this.label, value]) },
+  }
+  const picker = new ColorPicker(settings)
+  t.after(() => picker.destroy())
+  settings.label = 'changed'
+  window.document.body.append(picker.element)
+  picker.open('#ff0000')
+  picker.element.querySelector('.oe-color-btn--apply').click()
+  assert.deepEqual(calls, [['preview', 'rgb(255, 0, 0)']])
+})

@@ -95,9 +95,21 @@ export class ColorPicker {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
       throw new TypeError('ColorPicker options must be an object')
     }
-    options = { ...options }
+    // Keep the existing receiver snapshot for own methods. Spread omits
+    // class accessors and non-enumerable settings, so read those separately.
+    const source = options
+    options = { ...source }
+    if (!Object.hasOwn(options, 'ownerDocument')) options.ownerDocument = source.ownerDocument
+    if (!Object.hasOwn(options, 'showRemove')) options.showRemove = source.showRemove
     for (const callback of /** @type {const} */ (['onApply', 'onRemove', 'onChange', 'onFormatChange'])) {
-      if (options[callback] !== undefined && typeof options[callback] !== 'function') {
+      if (!Object.hasOwn(options, callback)) {
+        const method = source[callback]
+        // Prototype methods may use private fields on the settings instance.
+        if (method !== undefined) {
+          if (typeof method !== 'function') throw new TypeError(`ColorPicker ${callback} must be a function`)
+          Object.assign(options, { [callback]: method.bind(source) })
+        }
+      } else if (options[callback] !== undefined && typeof options[callback] !== 'function') {
         throw new TypeError(`ColorPicker ${callback} must be a function`)
       }
     }
