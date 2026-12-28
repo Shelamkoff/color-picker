@@ -291,7 +291,7 @@ export class ColorPicker {
       appendIcon(removeBtn, ICON_REMOVE, '14')
       removeBtn.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation()
-        if (!this.#isOpen || !this.#cancelEyeDropper()) return
+        if (!this.#isOpen || !this.#stopInteractions()) return
         this.#options.onRemove?.()
       }, { signal: this.#listenerController.signal })
       actions.append(removeBtn)
@@ -307,22 +307,24 @@ export class ColorPicker {
     // @ts-ignore — EyeDropper Web API
     const EyeDropper = view?.EyeDropper
     if (!this.#isOpen || typeof EyeDropper !== 'function') return
-    if (!this.#cancelEyeDropper()) return
+    if (!this.#stopInteractions()) return
     const Controller = view?.AbortController ?? AbortController
     const controller = new Controller()
     this.#eyeDropperController = controller
     const asyncVersion = this.#asyncVersion
-    let result
+    let parsed
     try {
       const dropper = new EyeDropper()
-      result = await dropper.open({ signal: controller.signal })
+      if (this.#asyncVersion !== asyncVersion) return
+      const result = await dropper.open({ signal: controller.signal })
+      if (this.#asyncVersion !== asyncVersion) return
+      parsed = parseColorInput(result?.sRGBHex)
     } catch {
       return
     } finally {
       if (this.#eyeDropperController === controller) this.#eyeDropperController = null
     }
     if (!this.#isOpen || this.#destroyed || this.#asyncVersion !== asyncVersion) return
-    const parsed = parseColorInput(result?.sRGBHex)
     if (!parsed) return
     this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = 1
     this.#updateUI()
@@ -372,7 +374,7 @@ export class ColorPicker {
 
   #applyFromInput() {
     if (!this.#isOpen || !this.#colorInput) return
-    if (!this.#cancelEyeDropper()) return
+    if (!this.#stopInteractions()) return
     if (this.#inputDirty) {
       const parsed = parseColorInput(this.#colorInput.value)
       if (!parsed) {
@@ -387,7 +389,7 @@ export class ColorPicker {
 
   #onInputChange() {
     if (!this.#isOpen || !this.#colorInput) return
-    if (!this.#cancelEyeDropper()) return
+    if (!this.#stopInteractions()) return
     this.#inputDirty = true
     const parsed = parseColorInput(this.#colorInput.value)
     if (!parsed) {
@@ -505,7 +507,7 @@ export class ColorPicker {
   #commitKeyboardChange(e) {
     e.preventDefault()
     e.stopPropagation()
-    if (!this.#cancelEyeDropper()) return
+    if (!this.#stopInteractions()) return
     this.#updateUI()
     this.#options.onChange?.(this.#toCss())
   }

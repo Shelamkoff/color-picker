@@ -662,6 +662,70 @@ export async function runColorPickerRegressions(ColorPicker) {
     }
   })
 
+  test('a committed or removed color cannot be overwritten by an older slider drag', () => {
+    for (const action of ['apply', 'remove']) {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      const hue = control(picker, '.oe-color-hue')
+      pointer(hue, 'pointerdown')
+      control(picker, '.oe-color-btn--' + action).click()
+      pointer(hue, 'pointermove', { clientX: hue.getBoundingClientRect().left })
+      assert(changes.length === 1, action + ' left a stale drag active')
+      pointer(hue, 'pointerdown', { pointerId: 12 })
+      assert(changes.length === 2, 'The next drag was blocked')
+      picker.destroy()
+    }
+  })
+
+  test('starting a screen pick retires the previous pointer interaction', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      const hue = control(picker, '.oe-color-hue')
+      pointer(hue, 'pointerdown')
+      control(picker, '.oe-color-btn--eyedropper').click()
+      pointer(hue, 'pointermove')
+      const request = mock.pending[0]
+      request.resolve({ sRGBHex: '#0000ff' })
+      await settle()
+      assert(!request.signal.aborted, 'A stale slider move aborted the new screen pick')
+      assert(control(picker, '.oe-color-hex').value === '#0000ff', 'The picked color was lost')
+    } finally { mock.restore() }
+  })
+
+  test('editing by text or keyboard supersedes a held pointer on another slider', () => {
+    const picker = mount()
+    const hue = control(picker, '.oe-color-hue')
+    const input = control(picker, '.oe-color-hex')
+    for (const edit of [
+      () => enter(picker, '#12'),
+      () => press(control(picker, '.oe-color-alpha'), 'ArrowLeft'),
+    ]) {
+      pointer(hue, 'pointerdown')
+      edit()
+      const current = input.value
+      pointer(hue, 'pointermove', { clientX: hue.getBoundingClientRect().left })
+      assert(input.value === current, 'The previous pointer move overwrote the latest edit')
+      pointer(hue, 'pointerup')
+    }
+  })
+
+  test('reading a screen pick result cannot replace a color opened by the host', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      control(picker, '.oe-color-btn--eyedropper').click()
+      mock.pending[0].resolve({ get sRGBHex() {
+        picker.open('#0000ff')
+        return '#00ff00'
+      } })
+      await settle()
+      assert(control(picker, '.oe-color-hex').value === '#0000ff', 'The stale pick replaced the new color')
+      assert(changes.length === 0, 'The stale pick emitted a change')
+    } finally { mock.restore() }
+  })
+
   for (const item of cases) {
     try {
       await item.run()
