@@ -325,3 +325,20 @@ test('HSL conversion preserves a half percent through intermediate HSV arithmeti
   assert.equal(hsvToHsl(0, .14, .5).l, 47)
   assert.equal(hsvToHsl(0, .14, .5 - 1e-12).l, 46)
 })
+
+test('HSL saturation rounds half percents correctly near white', () => {
+  for (const [percent, expected] of [[94.5, 95], [94.4999999999, 94], [0, 0]]) {
+    const { h, s, v } = parseColorInput(`hsl(60 ${percent}% 99%)`)
+    assert.equal(hsvToHsl(h, s, v).s, expected)
+  }
+})
+
+test('half-percent saturation survives the HSL round trip at every integer lightness', () => {
+  for (let lightness = 1; lightness < 100; lightness++) {
+    for (let percent = 0.5; percent < 100; percent++) {
+      const css = `hsl(60 ${percent}% ${lightness}%)`
+      const { h, s, v } = parseColorInput(css)
+      assert.equal(hsvToHsl(h, s, v).s, Math.ceil(percent), css)
+    }
+  }
+})

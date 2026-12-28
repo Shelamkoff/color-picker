@@ -121,12 +121,16 @@ export function hsvToHsl(h, s, v) {
   h = normalizeHue(Number.isFinite(h) ? h : 0)
   s = clamp(Number.isFinite(s) ? s : 0, 0, 1)
   v = clamp(Number.isFinite(v) ? v : 0, 0, 1)
-  const l = v * (1 - s / 2)
-  const sl = (l === 0 || l === 1) ? 0 : (v - l) / Math.min(l, 1 - l)
+  const halfChroma = v * s / 2
+  const l = v - halfChroma
+  // Near white, subtracting two nearly equal values loses saturation.
+  const scale = l <= 0.5 ? l : (1 - v) + halfChroma
+  const sl = scale === 0 ? 0 : halfChroma / scale
   // Conversion can move an exact half percent a few float steps below
   // its boundary. Only compensate derived values, never a supplied alpha.
   const tolerance = 2 * Number.EPSILON
-  return { h: Math.round(h), s: roundPercent(sl + tolerance), l: roundPercent(l + tolerance) }
+  const saturationTolerance = l <= 0.5 ? 2 * tolerance : Math.min(1e-10, tolerance / scale)
+  return { h: Math.round(h), s: roundPercent(sl + saturationTolerance), l: roundPercent(l + tolerance) }
 }
 
 /**
