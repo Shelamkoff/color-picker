@@ -421,6 +421,32 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied.length === 1 && applied[0] === 'rgb(0, 255, 0)', 'Ignored the restored field value')
   })
 
+  test('format switching reads the visible draft without applying a stale color', () => {
+    const formats = []
+    const picker = mount({ onFormatChange: value => formats.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    const format = control(picker, '.oe-color-format')
+    input.value = 'invalid'
+    format.click()
+    assert(input.value === 'invalid' && input.getAttribute('aria-invalid') === 'true', 'Lost the invalid draft')
+    assert(formats.length === 0, 'Announced a color for an invalid draft')
+    input.value = '#00ff00'
+    format.click()
+    assert(input.value === 'rgb(0, 255, 0)' && formats[0] === input.value, 'Converted a stale color')
+  })
+
+  test('a format change reports a silently restored color exactly once', () => {
+    const changes = []
+    const picker = mount({ onChange: value => changes.push(value) })
+    const format = control(picker, '.oe-color-format')
+    control(picker, '.oe-color-hex').value = '#00ff00'
+    format.click()
+    assert(changes.length === 1 && changes[0] === 'rgb(0, 255, 0)', 'Host preview is stale')
+    enter(picker, '#0000ff')
+    format.click()
+    assert(changes.length === 2 && changes[1] === 'rgb(0, 0, 255)', 'Repeated a previous input change')
+  })
+
   test('Enter preserves an untouched color after switching to rounded HSL display', () => {
     const applied = []
     const picker = mount({ onApply: value => applied.push(value) })
@@ -689,6 +715,33 @@ export async function runColorPickerRegressions(ColorPicker) {
       mock.pending[0].signal.addEventListener('abort', () => picker.open('#0000ff'))
       picker.open('#00ff00')
       assert(control(picker, '.oe-color-hex').value === '#0000ff', 'The interrupted open replaced a newer color')
+    } finally { mock.restore() }
+  })
+
+  test('switching an untouched display format keeps a pending screen pick', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      control(picker, '.oe-color-btn--eyedropper').click()
+      control(picker, '.oe-color-format').click()
+      assert(!mock.pending[0].signal.aborted, 'Changing format cancelled the pending selection')
+      mock.pending[0].resolve({ sRGBHex: '#00ff00' })
+      await settle()
+      assert(control(picker, '.oe-color-hex').value === 'rgb(0, 255, 0)', 'Lost the new screen color')
+    } finally { mock.restore() }
+  })
+
+  test('switching format after typing a valid draft keeps a pending screen pick', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      enter(picker, '#123456')
+      control(picker, '.oe-color-btn--eyedropper').click()
+      control(picker, '.oe-color-format').click()
+      assert(!mock.pending[0].signal.aborted, 'Changing format cancelled the pending selection')
+      mock.pending[0].resolve({ sRGBHex: '#00ff00' })
+      await settle()
+      assert(control(picker, '.oe-color-hex').value === 'rgb(0, 255, 0)', 'Lost the new screen color')
     } finally { mock.restore() }
   })
 

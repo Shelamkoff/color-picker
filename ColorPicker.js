@@ -69,7 +69,7 @@ export class ColorPicker {
   #colorFormat = 'HEX'
   #destroyed = false
   #isOpen = false
-  #inputDirty = false
+  #syncedInput = ''
   #alphaGradientColor = ''
   /** @type {(() => void) | null} */
   #stopDrag = null
@@ -245,11 +245,15 @@ export class ColorPicker {
     this.#formatBtn.textContent = this.#colorFormat
     this.#formatBtn.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation()
-      if (!this.#isOpen) return
+      const previous = this.#toCss()
+      if (!this.#syncColorFromInput()) return
+      const version = this.#asyncVersion
       const idx = COLOR_FORMATS.indexOf(this.#colorFormat)
       this.#colorFormat = COLOR_FORMATS[(idx + 1) % COLOR_FORMATS.length] ?? 'HEX'
       this.#updateUI()
-      this.#notifyFormatChange()
+      const color = this.#toCss()
+      if (color !== previous) this.#options.onChange?.(color)
+      if (version === this.#asyncVersion) this.#notifyFormatChange()
     }, { signal: this.#listenerController.signal })
 
     this.#colorInput = /** @type {HTMLInputElement} */ (document.createElement('input'))
@@ -366,9 +370,9 @@ export class ColorPicker {
     this.#previewEl.style.setProperty('--oe-preview-color', `rgba(${rgbStr}, ${this.#alpha})`)
     if (syncInput) {
       this.#colorInput.value = this.#formattedColor()
-      this.#inputDirty = false
       this.#colorInput.removeAttribute('aria-invalid')
     }
+    this.#syncedInput = this.#colorInput.value
     if (this.#formatBtn.textContent !== this.#colorFormat) this.#formatBtn.textContent = this.#colorFormat
   }
 
@@ -388,20 +392,27 @@ export class ColorPicker {
     this.#options.onFormatChange?.(formatted, this.#colorFormat)
   }
 
-  #applyFromInput() {
-    if (!this.#isOpen || !this.#colorInput) return
-    if (!this.#stopInteractions()) return
+  #syncColorFromInput(apply = false) {
+    if (!this.#isOpen || !this.#colorInput) return false
+    // A format-only switch leaves a held pointer or screen pick in progress.
+    if (!apply && this.#colorInput.value === this.#syncedInput) return true
+    if (!this.#stopInteractions()) return false
     // A form or a host script can replace the visible text without input.
     // Still keep full precision when the rounded display is untouched.
     const value = this.#colorInput.value
-    if (this.#inputDirty || value !== this.#formattedColor()) {
+    if (value !== this.#syncedInput) {
       const parsed = parseColorInput(value)
       if (!parsed) {
         this.#colorInput.setAttribute('aria-invalid', 'true')
-        return
+        return false
       }
       this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = parsed.a
     }
+    return true
+  }
+
+  #applyFromInput() {
+    if (!this.#syncColorFromInput(true)) return
     this.#updateUI()
     this.#options.onApply?.(this.#toCss())
   }
@@ -409,7 +420,6 @@ export class ColorPicker {
   #onInputChange() {
     if (!this.#isOpen || !this.#colorInput) return
     if (!this.#stopInteractions()) return
-    this.#inputDirty = true
     const parsed = parseColorInput(this.#colorInput.value)
     if (!parsed) {
       this.#colorInput.setAttribute('aria-invalid', 'true')
