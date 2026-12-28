@@ -365,7 +365,7 @@ export class ColorPicker {
     this.#svCursor.style.borderColor = (this.#val > 0.6 && this.#sat < 0.4) ? '#333' : '#fff'
     this.#previewEl.style.setProperty('--oe-preview-color', `rgba(${rgbStr}, ${this.#alpha})`)
     if (syncInput) {
-      this.#colorInput.value = formatColor(this.#hue, this.#sat, this.#val, this.#alpha, this.#colorFormat)
+      this.#colorInput.value = this.#formattedColor()
       this.#inputDirty = false
       this.#colorInput.removeAttribute('aria-invalid')
     }
@@ -379,8 +379,12 @@ export class ColorPicker {
       : `rgb(${r}, ${g}, ${b})`
   }
 
+  #formattedColor() {
+    return formatColor(this.#hue, this.#sat, this.#val, this.#alpha, this.#colorFormat)
+  }
+
   #notifyFormatChange() {
-    const formatted = formatColor(this.#hue, this.#sat, this.#val, this.#alpha, this.#colorFormat)
+    const formatted = this.#formattedColor()
     this.#options.onFormatChange?.(formatted, this.#colorFormat)
   }
 
@@ -390,7 +394,7 @@ export class ColorPicker {
     // A form or a host script can replace the visible text without input.
     // Still keep full precision when the rounded display is untouched.
     const value = this.#colorInput.value
-    if (this.#inputDirty || value !== formatColor(this.#hue, this.#sat, this.#val, this.#alpha, this.#colorFormat)) {
+    if (this.#inputDirty || value !== this.#formattedColor()) {
       const parsed = parseColorInput(value)
       if (!parsed) {
         this.#colorInput.setAttribute('aria-invalid', 'true')

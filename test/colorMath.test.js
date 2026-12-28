@@ -318,3 +318,10 @@ test('HSL output rounds half-percent lightness consistently for neutral and satu
   assert.equal(formatColor(0, 1, 0.29, 1, 'HSL'), 'hsl(0, 100%, 15%)')
   assert.equal(formatColor(0, 1, 0.29 - 1e-12, 1, 'HSL'), 'hsl(0, 100%, 14%)')
 })
+
+test('HSL conversion preserves a half percent through intermediate HSV arithmetic', () => {
+  const { h, s, v, a } = parseColorInput('hsl(0 30% 40.5%)')
+  assert.equal(formatColor(h, s, v, a, 'HSL'), 'hsl(0, 30%, 41%)')
+  assert.equal(hsvToHsl(0, .14, .5).l, 47)
+  assert.equal(hsvToHsl(0, .14, .5 - 1e-12).l, 46)
+})

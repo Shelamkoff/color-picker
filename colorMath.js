@@ -123,7 +123,10 @@ export function hsvToHsl(h, s, v) {
   v = clamp(Number.isFinite(v) ? v : 0, 0, 1)
   const l = v * (1 - s / 2)
   const sl = (l === 0 || l === 1) ? 0 : (v - l) / Math.min(l, 1 - l)
-  return { h: Math.round(h), s: roundPercent(sl), l: roundPercent(l) }
+  // Conversion can move an exact half percent a few float steps below
+  // its boundary. Only compensate derived values, never a supplied alpha.
+  const tolerance = 2 * Number.EPSILON
+  return { h: Math.round(h), s: roundPercent(sl + tolerance), l: roundPercent(l + tolerance) }
 }
 
 /**
