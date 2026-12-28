@@ -504,7 +504,7 @@ export class ColorPicker {
    */
   #startDrag(handler, e) {
     if (!this.#isOpen || this.#destroyed || this.#stopDrag) return
-    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (e.defaultPrevented || e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
     const target = /** @type {HTMLElement} */ (e.currentTarget)
@@ -524,12 +524,15 @@ export class ColorPicker {
       update(ev)
     }
     const onUp = (/** @type {PointerEvent} */ ev) => {
+      // A capture transfer reports loss on the previous owner first.
+      if (ev.type === 'lostpointercapture' && ev.target !== target && ev.target !== ownerDocument) return
       if (ev.pointerId === pointerId) stop()
     }
     const stop = () => {
       if (!active) return
       active = false
       target.removeEventListener('pointermove', onMove)
+      target.removeEventListener('lostpointercapture', onUp)
       ownerDocument.removeEventListener('pointerup', onUp, true)
       ownerDocument.removeEventListener('pointercancel', onUp, true)
       ownerDocument.removeEventListener('lostpointercapture', onUp, true)
@@ -541,6 +544,7 @@ export class ColorPicker {
     }
     this.#stopDrag = stop
     target.addEventListener('pointermove', onMove)
+    target.addEventListener('lostpointercapture', onUp)
     // Removing the slider during a drag can retarget pointer events to the document.
     ownerDocument.addEventListener('pointerup', onUp, true)
     ownerDocument.addEventListener('pointercancel', onUp, true)

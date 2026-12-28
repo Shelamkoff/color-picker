@@ -227,6 +227,30 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  test('capture loss on a previous target does not end the active slider drag', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    const previous = control(picker, '.oe-color-alpha')
+    pointer(hue, 'pointerdown')
+    pointer(previous, 'lostpointercapture')
+    pointer(hue, 'pointermove', { clientX: hue.getBoundingClientRect().left })
+    pointer(hue, 'pointerup')
+    assert(changes === 2, 'The previous capture owner interrupted the new drag')
+  })
+
+  test('pen barrel buttons and canceled presses leave the color unchanged', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    pointer(hue, 'pointerdown', { pointerType: 'pen', button: 2, buttons: 2 })
+    pointer(hue, 'pointerup')
+    hue.addEventListener('pointerdown', event => event.preventDefault(), { capture: true, once: true })
+    pointer(hue, 'pointerdown')
+    pointer(hue, 'pointerup')
+    assert(changes === 0, 'An already handled pointer changed the color')
+  })
+
   test('right mouse button cannot start a drag', () => {
     let changed = 0
     const picker = mount({ onChange: () => changed++ })
