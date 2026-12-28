@@ -563,6 +563,20 @@ export async function runColorPickerRegressions(ColorPicker) {
     } finally { mock.restore() }
   })
 
+  test('removing a color cancels a screen pick even when the host keeps the picker open', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const actions = []
+      const picker = mount({ onRemove: () => actions.push('removed'), onChange: color => actions.push(color) })
+      control(picker, '.oe-color-btn--eyedropper').click()
+      control(picker, '.oe-color-btn--remove').click()
+      mock.pending[0].resolve({ sRGBHex: '#0000ff' })
+      await settle()
+      assert(actions.length === 1 && actions[0] === 'removed', 'An obsolete pick restored the removed color')
+      assert(mock.pending[0].signal.aborted, 'Remove did not release the pending screen pick')
+    } finally { mock.restore() }
+  })
+
   test('a late EyeDropper result cannot replace a newer draft or slider edit', async () => {
     const mock = mockEyeDropper()
     try {

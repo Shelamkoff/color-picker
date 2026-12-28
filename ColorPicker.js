@@ -291,7 +291,7 @@ export class ColorPicker {
       appendIcon(removeBtn, ICON_REMOVE, '14')
       removeBtn.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation()
-        if (!this.#isOpen) return
+        if (!this.#isOpen || !this.#cancelEyeDropper()) return
         this.#options.onRemove?.()
       }, { signal: this.#listenerController.signal })
       actions.append(removeBtn)
