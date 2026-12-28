@@ -548,6 +548,21 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  test('applying a color retires an unfinished screen pick even if the picker stays open', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const applied = [], changes = []
+      const picker = mount({ onApply: color => applied.push(color), onChange: color => changes.push(color) })
+      control(picker, '.oe-color-btn--eyedropper').click()
+      control(picker, '.oe-color-btn--apply').click()
+      mock.pending[0].resolve({ sRGBHex: '#0000ff' })
+      await settle()
+      assert(applied.length === 1 && applied[0] === 'rgb(255, 0, 0)', 'Apply did not commit the displayed color')
+      assert(changes.length === 0, 'A late screen pick changed the committed color')
+      assert(mock.pending[0].signal.aborted, 'Apply did not release the pending screen pick')
+    } finally { mock.restore() }
+  })
+
   test('a late EyeDropper result cannot replace a newer draft or slider edit', async () => {
     const mock = mockEyeDropper()
     try {

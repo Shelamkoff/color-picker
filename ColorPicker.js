@@ -372,6 +372,7 @@ export class ColorPicker {
 
   #applyFromInput() {
     if (!this.#isOpen || !this.#colorInput) return
+    if (!this.#cancelEyeDropper()) return
     if (this.#inputDirty) {
       const parsed = parseColorInput(this.#colorInput.value)
       if (!parsed) {
