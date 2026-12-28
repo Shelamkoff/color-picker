@@ -214,6 +214,29 @@ export async function runColorPickerRegressions(ColorPicker) {
     }
   })
 
+  test('hiding the document cancels a drag even without blur or pointerup', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    const previous = Object.getOwnPropertyDescriptor(document, 'hidden')
+    try {
+      pointer(hue, 'pointerdown')
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      pointer(hue, 'pointermove')
+      assert(changes === 1, 'The hidden document kept a live drag')
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true })
+      pointer(hue, 'pointerdown', { pointerId: 9 })
+      document.dispatchEvent(new Event('visibilitychange'))
+      pointer(hue, 'pointermove', { pointerId: 9 })
+      pointer(hue, 'pointerup', { pointerId: 9 })
+      assert(changes === 3, 'A visible document should allow a new drag')
+    } finally {
+      if (previous) Object.defineProperty(document, 'hidden', previous)
+      else delete document.hidden
+    }
+  })
+
   for (const interruption of ['lostpointercapture', 'blur']) {
     test(`${interruption} ends the active drag`, () => {
       let changed = 0

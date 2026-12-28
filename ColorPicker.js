@@ -556,6 +556,9 @@ export class ColorPicker {
       if (ev.type === 'lostpointercapture' && ev.target !== target && ev.target !== ownerDocument) return
       if (ev.pointerId === pointerId) stop()
     }
+    const onVisibilityChange = () => {
+      if (ownerDocument.hidden) stop()
+    }
     const stop = () => {
       if (!active) return
       active = false
@@ -565,6 +568,7 @@ export class ColorPicker {
       ownerDocument.removeEventListener('pointerup', onUp, true)
       ownerDocument.removeEventListener('pointercancel', onUp, true)
       ownerDocument.removeEventListener('lostpointercapture', onUp, true)
+      ownerDocument.removeEventListener('visibilitychange', onVisibilityChange)
       view?.removeEventListener('blur', stop)
       if (this.#stopDrag === stop) this.#stopDrag = null
       try {
@@ -577,6 +581,7 @@ export class ColorPicker {
     ownerDocument.addEventListener('pointerup', onUp, true)
     ownerDocument.addEventListener('pointercancel', onUp, true)
     ownerDocument.addEventListener('lostpointercapture', onUp, true)
+    ownerDocument.addEventListener('visibilitychange', onVisibilityChange)
     view?.addEventListener('blur', stop)
     target.focus({ preventScroll: true })
     if (!active) return
