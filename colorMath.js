@@ -129,7 +129,10 @@ export function hsvToHsl(h, s, v) {
   // Conversion can move an exact half percent a few float steps below
   // its boundary. Only compensate derived values, never a supplied alpha.
   const tolerance = 2 * Number.EPSILON
-  const saturationTolerance = l <= 0.5 ? 2 * tolerance : Math.min(1e-10, tolerance / scale)
+  // Above mid-gray, rounding v can move 1 - v by at most half an
+  // ulp (EPSILON / 4). Bound the resulting error in the ratio.
+  const saturationTolerance = 4 * Number.EPSILON +
+    (l > 0.5 ? Math.min(1e-10, Number.EPSILON / (4 * scale)) : 0)
   return { h: Math.round(h), s: roundPercent(sl + saturationTolerance), l: roundPercent(l + tolerance) }
 }
 
@@ -299,8 +302,9 @@ export function parseColorInput(str) {
     const sl = parseComponent(components[1], 100, 100, !legacy)
     const l = parseComponent(components[2], 100, 100, !legacy)
     if (h === null || !inUnitRange(sl) || !inUnitRange(l)) return null
-    const v = l + sl * Math.min(l, 1 - l)
-    const s = v === 0 ? 0 : 2 * (1 - l / v)
+    const halfChroma = sl * Math.min(l, 1 - l)
+    const v = l + halfChroma
+    const s = v === 0 ? 0 : 2 * halfChroma / v
     return { h, s, v, a }
   }
 

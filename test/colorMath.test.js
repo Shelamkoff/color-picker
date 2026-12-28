@@ -342,3 +342,10 @@ test('half-percent saturation survives the HSL round trip at every integer light
     }
   }
 })
+
+test('saturation precision near white distinguishes a tie from a slightly lower value', () => {
+  for (const [percent, expected] of [[94.4999999999, 94], [94.5, 95]]) {
+    const { h, s, v } = parseColorInput(`hsl(60 ${percent}% 99.99%)`)
+    assert.equal(hsvToHsl(h, s, v).s, expected)
+  }
+})
