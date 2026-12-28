@@ -164,7 +164,10 @@ export function formatColor(h, s, v, a, fmt) {
  * @returns {number}
  */
 export function roundAlpha(a) {
-  return Math.round(clamp(Number.isFinite(a) ? a : 1, 0, 1) * 100) / 100
+  const alpha = clamp(Number.isFinite(a) ? a : 1, 0, 1)
+  const lower = Math.floor(alpha * 100)
+  // Compare in the original scale: 0.145 * 100 falls just below 14.5.
+  return (alpha >= (lower + 0.5) / 100 ? lower + 1 : lower) / 100
 }
 
 // Validate complete CSS number tokens. The decimal alternatives cannot both

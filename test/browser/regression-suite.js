@@ -354,6 +354,16 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(changed.at(-1) === 'rgb(153, 77, 77)', 'The color does not match the selected point')
   })
 
+  test('coarse opacity steps reach fully opaque red without a residual alpha channel', () => {
+    const changed = []
+    const picker = mount({ onChange: color => changed.push(color) })
+    const alpha = control(picker, '.oe-color-alpha')
+    press(alpha, 'Home')
+    for (let i = 0; i < 10; i++) press(alpha, 'PageUp')
+    assert(control(picker, '.oe-color-hex').value === '#ff0000', 'Opaque HEX still has an alpha byte')
+    assert(changed.at(-1) === 'rgb(255, 0, 0)', 'Opaque color did not match End')
+  })
+
   test('the hue keyboard wraps at red and supports coarse steps and endpoints', () => {
     const picker = mount()
     const hue = control(picker, '.oe-color-hue')

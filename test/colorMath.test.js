@@ -305,3 +305,10 @@ test('hue normalization preserves positive precision and canonicalizes zero', ()
     assert.equal(Object.is(parsed.h, -0), false)
   }
 })
+
+test('decimal alpha ties round up consistently in CSS results', () => {
+  assert.equal(roundAlpha(0.145), 0.15)
+  assert.equal(roundAlpha(0.285), 0.29)
+  assert.equal(roundAlpha(0.145 - 1e-12), 0.14)
+  assert.equal(formatColor(0, 1, 1, 0.575, 'RGB'), 'rgba(255, 0, 0, 0.58)')
+})

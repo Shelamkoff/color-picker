@@ -499,15 +499,16 @@ export class ColorPicker {
   /** @param {KeyboardEvent} e */
   #handleAlphaKeydown = (e) => {
     if (!this.#canHandleKey(e)) return
-    const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 0.1 : 0.01
+    const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 10 : 1
+    const percent = this.#alpha * 100
     let handled = true
     switch (e.key) {
       case 'ArrowLeft':
       case 'ArrowDown':
-      case 'PageDown': this.#alpha = Math.max(0, this.#alpha - step); break
+      case 'PageDown': this.#alpha = Math.max(0, percent - step) / 100; break
       case 'ArrowRight':
       case 'ArrowUp':
-      case 'PageUp': this.#alpha = Math.min(1, this.#alpha + step); break
+      case 'PageUp': this.#alpha = Math.min(100, percent + step) / 100; break
       case 'Home': this.#alpha = 0; break
       case 'End': this.#alpha = 1; break
       default: handled = false
