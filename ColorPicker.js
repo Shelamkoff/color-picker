@@ -418,7 +418,7 @@ export class ColorPicker {
     this.#svArea?.setAttribute('aria-valuenow', String(Math.round(this.#sat * 100)))
     this.#svArea?.setAttribute('aria-valuetext', `Saturation ${Math.round(this.#sat * 100)}%, brightness ${Math.round(this.#val * 100)}%`)
     this.#hueBar?.setAttribute('aria-valuenow', String(Math.round(this.#hue)))
-    this.#alphaBar?.setAttribute('aria-valuenow', String(Math.round(this.#alpha * 100)))
+    this.#alphaBar?.setAttribute('aria-valuenow', String(Math.round(roundAlpha(this.#alpha) * 100)))
   }
 
   /** @type {(e: PointerEvent) => void} */
@@ -499,16 +499,18 @@ export class ColorPicker {
   /** @param {KeyboardEvent} e */
   #handleAlphaKeydown = (e) => {
     if (!this.#canHandleKey(e)) return
-    const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 10 : 1
-    const percent = this.#alpha * 100
+    // Use thousandths so half-percent inputs (e.g. 0.145) stay on the
+    // rounding boundary after a step. Keep any finer input precision.
+    const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 100 : 10
+    const thousandths = this.#alpha * 1000
     let handled = true
     switch (e.key) {
       case 'ArrowLeft':
       case 'ArrowDown':
-      case 'PageDown': this.#alpha = Math.max(0, percent - step) / 100; break
+      case 'PageDown': this.#alpha = Math.max(0, thousandths - step) / 1000; break
       case 'ArrowRight':
       case 'ArrowUp':
-      case 'PageUp': this.#alpha = Math.min(100, percent + step) / 100; break
+      case 'PageUp': this.#alpha = Math.min(1000, thousandths + step) / 1000; break
       case 'Home': this.#alpha = 0; break
       case 'End': this.#alpha = 1; break
       default: handled = false

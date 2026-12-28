@@ -354,6 +354,27 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(changed.at(-1) === 'rgb(153, 77, 77)', 'The color does not match the selected point')
   })
 
+  test('alpha slider announces the same rounded percentage as the CSS value', () => {
+    const picker = mount()
+    picker.open('#ff0000', 0.145)
+    const alpha = control(picker, '.oe-color-alpha')
+    assert(alpha.getAttribute('aria-valuenow') === '15', 'Expected 15% for 0.145')
+  })
+
+  for (const [initial, key, expected] of [
+    [0.145, 'ArrowRight', 0.16],
+    [0.575, 'PageDown', 0.48],
+    [0.145 - 1e-12, 'ArrowRight', 0.15],
+  ]) {
+    test(`opacity keeps decimal precision from ${initial} on ${key}`, () => {
+      const changed = []
+      const picker = mount({ onChange: color => changed.push(color) })
+      picker.open('#ff0000', initial)
+      press(control(picker, '.oe-color-alpha'), key)
+      assert(changed.at(-1) === `rgba(255, 0, 0, ${expected})`, `Unexpected color: ${changed.at(-1)}`)
+    })
+  }
+
   test('coarse opacity steps reach fully opaque red without a residual alpha channel', () => {
     const changed = []
     const picker = mount({ onChange: color => changed.push(color) })
