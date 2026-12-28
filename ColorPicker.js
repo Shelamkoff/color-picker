@@ -387,8 +387,11 @@ export class ColorPicker {
   #applyFromInput() {
     if (!this.#isOpen || !this.#colorInput) return
     if (!this.#stopInteractions()) return
-    if (this.#inputDirty) {
-      const parsed = parseColorInput(this.#colorInput.value)
+    // A form or a host script can replace the visible text without input.
+    // Still keep full precision when the rounded display is untouched.
+    const value = this.#colorInput.value
+    if (this.#inputDirty || value !== formatColor(this.#hue, this.#sat, this.#val, this.#alpha, this.#colorFormat)) {
+      const parsed = parseColorInput(value)
       if (!parsed) {
         this.#colorInput.setAttribute('aria-invalid', 'true')
         return

@@ -408,6 +408,19 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(input.getAttribute('aria-invalid') !== 'true', 'Corrected input remained marked invalid')
   })
 
+  test('apply reads the visible field even after edits without an input event', () => {
+    const applied = []
+    const picker = mount({ onApply: value => applied.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    // Form restoration or a host script can set the DOM value silently.
+    input.value = 'invalid'
+    press(input, 'Enter')
+    assert(applied.length === 0 && input.getAttribute('aria-invalid') === 'true', 'Applied a stale valid color')
+    input.value = '#00ff00'
+    control(picker, '.oe-color-btn--apply').click()
+    assert(applied.length === 1 && applied[0] === 'rgb(0, 255, 0)', 'Ignored the restored field value')
+  })
+
   test('Enter preserves an untouched color after switching to rounded HSL display', () => {
     const applied = []
     const picker = mount({ onApply: value => applied.push(value) })

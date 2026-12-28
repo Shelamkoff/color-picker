@@ -312,3 +312,9 @@ test('decimal alpha ties round up consistently in CSS results', () => {
   assert.equal(roundAlpha(0.145 - 1e-12), 0.14)
   assert.equal(formatColor(0, 1, 1, 0.575, 'RGB'), 'rgba(255, 0, 0, 0.58)')
 })
+
+test('HSL output rounds half-percent lightness consistently for neutral and saturated colors', () => {
+  assert.deepEqual(hsvToHsl(0, 0, 0.145), { h: 0, s: 0, l: 15 })
+  assert.equal(formatColor(0, 1, 0.29, 1, 'HSL'), 'hsl(0, 100%, 15%)')
+  assert.equal(formatColor(0, 1, 0.29 - 1e-12, 1, 'HSL'), 'hsl(0, 100%, 14%)')
+})

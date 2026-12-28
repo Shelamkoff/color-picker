@@ -123,7 +123,7 @@ export function hsvToHsl(h, s, v) {
   v = clamp(Number.isFinite(v) ? v : 0, 0, 1)
   const l = v * (1 - s / 2)
   const sl = (l === 0 || l === 1) ? 0 : (v - l) / Math.min(l, 1 - l)
-  return { h: Math.round(h), s: Math.round(sl * 100), l: Math.round(l * 100) }
+  return { h: Math.round(h), s: roundPercent(sl), l: roundPercent(l) }
 }
 
 /**
@@ -165,9 +165,14 @@ export function formatColor(h, s, v, a, fmt) {
  */
 export function roundAlpha(a) {
   const alpha = clamp(Number.isFinite(a) ? a : 1, 0, 1)
-  const lower = Math.floor(alpha * 100)
+  return roundPercent(alpha) / 100
+}
+
+/** @param {number} value */
+function roundPercent(value) {
+  const lower = Math.floor(value * 100)
   // Compare in the original scale: 0.145 * 100 falls just below 14.5.
-  return (alpha >= (lower + 0.5) / 100 ? lower + 1 : lower) / 100
+  return value >= (lower + 0.5) / 100 ? lower + 1 : lower
 }
 
 // Validate complete CSS number tokens. The decimal alternatives cannot both
