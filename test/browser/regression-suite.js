@@ -520,6 +520,54 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  test('a late EyeDropper result cannot replace a newer draft or slider edit', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      const input = control(picker, '.oe-color-hex')
+      const button = control(picker, '.oe-color-btn--eyedropper')
+      for (const edit of [
+        () => enter(picker, '#12'),
+        () => enter(picker, '#0000ff'),
+        () => press(control(picker, '.oe-color-alpha'), 'ArrowLeft'),
+        () => pointer(control(picker, '.oe-color-hue'), 'pointerdown'),
+      ]) {
+        button.click()
+        const request = mock.pending.at(-1)
+        edit()
+        const edited = input.value
+        request.resolve({ sRGBHex: '#00ff00' })
+        await settle()
+        assert(input.value === edited, 'An earlier screen pick overwrote the latest edit')
+        assert(request.signal.aborted, 'The edit left the old screen pick active')
+      }
+    } finally { mock.restore() }
+  })
+
+  test('closing during EyeDropper cancellation prevents a replacement from opening', () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      const button = control(picker, '.oe-color-btn--eyedropper')
+      button.click()
+      mock.pending[0].signal.addEventListener('abort', () => picker.close())
+      button.click()
+      assert(mock.pending.length === 1, 'The closed picker started a second screen pick')
+      assert(picker.element.style.display === 'none', 'The picker reopened during cancellation')
+    } finally { mock.restore() }
+  })
+
+  test('a newer open from an abort listener wins over the interrupted open', () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      control(picker, '.oe-color-btn--eyedropper').click()
+      mock.pending[0].signal.addEventListener('abort', () => picker.open('#0000ff'))
+      picker.open('#00ff00')
+      assert(control(picker, '.oe-color-hex').value === '#0000ff', 'The interrupted open replaced a newer color')
+    } finally { mock.restore() }
+  })
+
   test('a new EyeDropper request aborts its predecessor', async () => {
     const mock = mockEyeDropper()
     let picker

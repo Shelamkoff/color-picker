@@ -129,7 +129,7 @@ export class ColorPicker {
     if (!parsed) throw new TypeError(`Invalid color: ${hex}`)
     const resolvedAlpha = alpha ?? parsed.a
     if (!Number.isFinite(resolvedAlpha)) throw new RangeError('Color alpha must be a finite number')
-    this.#stopInteractions()
+    if (!this.#stopInteractions()) return
     this.#hue = parsed.h
     this.#sat = parsed.s
     this.#val = parsed.v
@@ -141,7 +141,7 @@ export class ColorPicker {
 
   close() {
     this.#isOpen = false
-    this.#stopInteractions()
+    if (!this.#stopInteractions()) return
     this.#el.style.display = 'none'
   }
 
@@ -155,12 +155,20 @@ export class ColorPicker {
     this.#el.remove()
   }
 
-  #stopInteractions() {
-    this.#asyncVersion += 1
-    this.#eyeDropperController?.abort()
+  #cancelEyeDropper() {
+    const controller = this.#eyeDropperController
+    // Abort dispatch is synchronous and may start another interaction.
     this.#eyeDropperController = null
+    const version = ++this.#asyncVersion
+    controller?.abort()
+    return this.#asyncVersion === version
+  }
+
+  #stopInteractions() {
+    if (!this.#cancelEyeDropper()) return false
+    const version = this.#asyncVersion
     this.#stopDrag?.()
-    this.#stopDrag = null
+    return this.#asyncVersion === version
   }
 
   /** @param {Document} document */
@@ -298,11 +306,11 @@ export class ColorPicker {
     // @ts-ignore — EyeDropper Web API
     const EyeDropper = view?.EyeDropper
     if (!this.#isOpen || typeof EyeDropper !== 'function') return
-    this.#eyeDropperController?.abort()
+    if (!this.#cancelEyeDropper()) return
     const Controller = view?.AbortController ?? AbortController
     const controller = new Controller()
     this.#eyeDropperController = controller
-    const asyncVersion = ++this.#asyncVersion
+    const asyncVersion = this.#asyncVersion
     let result
     try {
       const dropper = new EyeDropper()
@@ -377,6 +385,7 @@ export class ColorPicker {
 
   #onInputChange() {
     if (!this.#isOpen || !this.#colorInput) return
+    if (!this.#cancelEyeDropper()) return
     this.#inputDirty = true
     const parsed = parseColorInput(this.#colorInput.value)
     if (!parsed) {
@@ -494,6 +503,7 @@ export class ColorPicker {
   #commitKeyboardChange(e) {
     e.preventDefault()
     e.stopPropagation()
+    if (!this.#cancelEyeDropper()) return
     this.#updateUI()
     this.#options.onChange?.(this.#toCss())
   }
@@ -513,6 +523,7 @@ export class ColorPicker {
     const pointerId = e.pointerId
     let active = true
     const update = (/** @type {PointerEvent} */ event) => {
+      if (!this.#cancelEyeDropper() || !active) return
       try { handler(event) } catch (error) {
         stop()
         throw error
