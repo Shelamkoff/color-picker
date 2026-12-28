@@ -65,6 +65,7 @@ export class ColorPicker {
   #sat = 0
   #val = 1
   #alpha = 1
+  /** @type {import('./colorMath.js').ColorFormat} */
   #colorFormat = 'HEX'
   #destroyed = false
   #isOpen = false
@@ -95,7 +96,7 @@ export class ColorPicker {
       throw new TypeError('ColorPicker options must be an object')
     }
     options = { ...options }
-    for (const callback of ['onApply', 'onRemove', 'onChange', 'onFormatChange']) {
+    for (const callback of /** @type {const} */ (['onApply', 'onRemove', 'onChange', 'onFormatChange'])) {
       if (options[callback] !== undefined && typeof options[callback] !== 'function') {
         throw new TypeError(`ColorPicker ${callback} must be a function`)
       }
@@ -521,6 +522,7 @@ export class ColorPicker {
     const ownerDocument = target.ownerDocument
     const view = ownerDocument.defaultView
     const pointerId = e.pointerId
+    let captured = false
     let active = true
     const update = (/** @type {PointerEvent} */ event) => {
       if (!this.#cancelEyeDropper() || !active) return
@@ -542,7 +544,8 @@ export class ColorPicker {
     const stop = () => {
       if (!active) return
       active = false
-      target.removeEventListener('pointermove', onMove)
+      if (captured) target.removeEventListener('pointermove', onMove)
+      else ownerDocument.removeEventListener('pointermove', onMove, true)
       target.removeEventListener('lostpointercapture', onUp)
       ownerDocument.removeEventListener('pointerup', onUp, true)
       ownerDocument.removeEventListener('pointercancel', onUp, true)
@@ -554,7 +557,6 @@ export class ColorPicker {
       } catch { /* pointer capture may already have ended */ }
     }
     this.#stopDrag = stop
-    target.addEventListener('pointermove', onMove)
     target.addEventListener('lostpointercapture', onUp)
     // Removing the slider during a drag can retarget pointer events to the document.
     ownerDocument.addEventListener('pointerup', onUp, true)
@@ -563,7 +565,15 @@ export class ColorPicker {
     view?.addEventListener('blur', stop)
     target.focus({ preventScroll: true })
     if (!active) return
-    try { target.setPointerCapture(pointerId) } catch { /* synthetic or already released pointer */ }
-    if (active) update(e)
+    // A browser may silently decline capture. Listen on exactly one target
+    // so the drag still follows the pointer outside the slider without duplicates.
+    try {
+      target.setPointerCapture(pointerId)
+      captured = target.hasPointerCapture(pointerId)
+    } catch { /* fall back to the owner document */ }
+    if (!active) return
+    if (captured) target.addEventListener('pointermove', onMove)
+    else ownerDocument.addEventListener('pointermove', onMove, true)
+    update(e)
   }
 }

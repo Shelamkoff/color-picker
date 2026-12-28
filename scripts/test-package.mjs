@@ -26,6 +26,12 @@ function runNpm(args, cwd) {
 }
 
 try {
+  execFileSync(process.execPath, [
+    compiler, '--allowJs', '--checkJs', '--noEmit', '--strict',
+    '--target', 'ES2022', '--module', 'NodeNext', 'ColorPicker.js',
+  ], { cwd: root, stdio: 'inherit' })
+  console.log('ColorPicker source (checkJs, strict): PASS')
+
   await mkdir(consumer)
   await cp(fixtures, consumer, { recursive: true })
   await writeFile(join(consumer, 'package.json'), JSON.stringify({

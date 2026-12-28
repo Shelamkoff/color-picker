@@ -227,6 +227,34 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  for (const mode of ['throws', 'is ignored']) {
+    test(`a drag follows its pointer outside the slider when capture ${mode}`, () => {
+      const changes = []
+      const picker = mount({ onChange: color => changes.push(color) })
+      const hue = control(picker, '.oe-color-hue')
+      const rect = hue.getBoundingClientRect()
+      hue.setPointerCapture = () => {
+        if (mode === 'throws') throw new DOMException('Capture failed', 'NotFoundError')
+      }
+      hue.hasPointerCapture = () => false
+      const listeners = trackDragListeners()
+      try {
+        pointer(hue, 'pointerdown')
+        pointer(hue, 'pointermove', { clientX: rect.left + rect.width / 3 })
+        pointer(document.body, 'pointermove', { pointerId: 12, clientX: rect.left })
+        pointer(document.body, 'pointermove', { clientX: rect.left - 10 })
+        pointer(document.body, 'pointerup')
+        pointer(document.body, 'pointermove')
+        assert(changes.join('|') === 'rgb(0, 255, 255)|rgb(0, 255, 0)|rgb(255, 0, 0)',
+          `Missing, duplicated or stale drag event: ${changes.join(' | ')}`)
+        assert(listeners.count() === 0, 'Pointerup retained fallback drag listeners')
+      } finally {
+        picker.destroy()
+        listeners.restore()
+      }
+    })
+  }
+
   test('capture loss on a previous target does not end the active slider drag', () => {
     let changes = 0
     const picker = mount({ onChange: () => changes++ })
