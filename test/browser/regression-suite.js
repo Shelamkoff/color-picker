@@ -282,6 +282,69 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  for (const selector of ['.oe-color-sv', '.oe-color-hue', '.oe-color-alpha']) {
+    for (const capture of ['owned', 'fallback']) {
+      test(`cancelled active movement preserves the selected color and drag ownership (${selector}, ${capture})`, () => {
+        const changes = []
+        const picker = mount({ onChange: value => changes.push(value) })
+        const slider = control(picker, selector)
+        const rect = slider.getBoundingClientRect()
+        let captured = false, cancelMove = false, cancelled = 0
+        slider.setPointerCapture = () => { captured = capture === 'owned' }
+        slider.hasPointerCapture = () => captured
+        slider.releasePointerCapture = () => { captured = false }
+        const cancel = event => {
+          if (!cancelMove) return
+          event.preventDefault()
+          cancelled++
+        }
+        // Host capture runs before either the owned target listener or the
+        // document fallback installed by pointerdown.
+        document.addEventListener('pointermove', cancel, true)
+        const listeners = trackDragListeners()
+        const point = ratio => ({
+          clientX: rect.left + rect.width * ratio,
+          clientY: rect.top + rect.height * ratio,
+        })
+        const state = () => JSON.stringify({
+          value: control(picker, '.oe-color-hex').value,
+          preview: control(picker, '.oe-color-preview').style.getPropertyValue('--oe-preview-color'),
+          aria: slider.getAttribute('aria-valuenow'),
+          text: slider.getAttribute('aria-valuetext'),
+          changes,
+        })
+        try {
+          pointer(slider, 'pointerdown', point(.25))
+          const previous = state()
+          assert(changes.length === 1 && captured === (capture === 'owned'), 'Initial gesture did not start in the selected capture mode')
+          cancelMove = true
+          pointer(slider, 'pointermove', point(.5))
+          assert(cancelled === 1, 'Host cancellation did not reach the active drag')
+          assert(state() === previous, 'Cancelled move published a color or altered controls')
+          cancelMove = false
+          pointer(slider, 'pointermove', point(.75))
+          assert(changes.length === 2 && state() !== previous, 'The same held gesture did not resume')
+          const accepted = state()
+          // Lost primary-contact ownership is authoritative even when that
+          // movement was cancelled by the host.
+          cancelMove = true
+          pointer(slider, 'pointermove', { ...point(.9), buttons: 0, button: -1 })
+          assert(cancelled === 2 && listeners.count() === 0 && !captured, 'Cancelled release left active drag resources')
+          cancelMove = false
+          pointer(slider, 'pointermove', point(.1))
+          assert(state() === accepted, 'Hover after release changed the selected color')
+          pointer(slider, 'pointerdown', { ...point(.1), pointerId: 12 })
+          pointer(slider, 'pointerup', { pointerId: 12 })
+          assert(changes.length === 3 && listeners.count() === 0, 'The released gesture blocked the next drag')
+        } finally {
+          picker.destroy()
+          listeners.restore()
+          document.removeEventListener('pointermove', cancel, true)
+        }
+      })
+    }
+  }
+
   test('a missed mouse release outside the document ends the fallback drag on return', () => {
     let changes = 0
     const picker = mount({ onChange: () => changes++ })

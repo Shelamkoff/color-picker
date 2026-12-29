@@ -717,6 +717,8 @@ export class ColorPicker {
       // A mouse button or pen tip can be released outside the document or
       // while another button stays held. Do not treat subsequent hover as drag.
       if (trackPrimaryButton && (ev.buttons & 1) === 0) return stop()
+      // A host can consume an individual move without ending the gesture.
+      if (ev.defaultPrevented) return
       ev.preventDefault()
       update(ev)
     }

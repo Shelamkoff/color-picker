@@ -57,6 +57,85 @@ try {
     }
   }
 
+  // A host can consume an individual trusted move during a held drag. That
+  // move must neither commit a color nor retire the gesture's real release.
+  const dragPage = await browser.newPage({ viewport: { width: 800, height: 600 } })
+  const dragUrl = `${origin}/__color_picker_cancelled_drag__`
+  await dragPage.route(dragUrl, route => route.fulfill({ contentType: 'text/html', body:
+    '<!doctype html><link rel="stylesheet" href="/colorPicker.css"><style>#anchor>.oe-color-dropdown{position:static;transform:none}</style><div id="anchor"></div>' }))
+  const dragErrors = []
+  dragPage.on('pageerror', error => dragErrors.push(error.message))
+  try {
+    for (const [selector, first, last] of [
+      ['.oe-color-sv', 'rgb(191, 143, 143)', 'rgb(64, 16, 16)'],
+      ['.oe-color-hue', 'rgb(128, 255, 0)', 'rgb(128, 0, 255)'],
+      ['.oe-color-alpha', 'rgba(255, 0, 0, 0.25)', 'rgba(255, 0, 0, 0.75)'],
+    ]) {
+      for (const capture of ['native', 'declined']) {
+        await dragPage.goto(dragUrl)
+        await dragPage.evaluate(async ({ selector, capture }) => {
+          const { ColorPicker } = await import('/index.js')
+          const state = window.dragFixture = { changes: [], applies: [], events: [], cancel: false, pointerId: null }
+          const picker = new ColorPicker({ onChange: color => state.changes.push(color), onApply: color => state.applies.push(color) })
+          state.picker = picker
+          document.querySelector('#anchor').append(picker.element)
+          picker.open('#ff0000')
+          state.slider = picker.element.querySelector(selector)
+          if (capture === 'declined') state.slider.setPointerCapture = () => {}
+          document.addEventListener('pointerdown', event => { state.pointerId = event.pointerId }, true)
+          const consume = event => {
+            if (!state.cancel) return
+            event.preventDefault()
+            state.events.push({ type: event.type, trusted: event.isTrusted, prevented: event.defaultPrevented })
+          }
+          document.addEventListener('pointermove', consume, true)
+          document.addEventListener('pointerup', consume, true)
+        }, { selector, capture })
+        const slider = dragPage.locator(selector)
+        const box = await slider.boundingBox()
+        const move = ratio => dragPage.mouse.move(box.x + box.width * ratio, box.y + box.height * ratio)
+        const read = () => dragPage.evaluate(() => {
+          const { slider, picker, changes, applies, pointerId } = window.dragFixture
+          return { changes: [...changes], applies: [...applies],
+            captured: slider.hasPointerCapture(pointerId),
+            value: picker.element.querySelector('input').value,
+            preview: picker.element.querySelector('.oe-color-preview').style.getPropertyValue('--oe-preview-color'),
+            aria: slider.getAttribute('aria-valuenow'), text: slider.getAttribute('aria-valuetext') }
+        })
+        await move(.25)
+        await dragPage.mouse.down()
+        const initial = await read()
+        assert.deepEqual(initial.changes, [first], selector + ' initial')
+        assert.equal(initial.captured, capture === 'native', selector + ' capture')
+        await dragPage.evaluate(() => window.dragFixture.cancel = true)
+        await move(.5)
+        assert.deepEqual(await read(), initial, selector + ' cancelled move')
+        assert.deepEqual(await dragPage.evaluate(() => window.dragFixture.events), [
+          { type: 'pointermove', trusted: true, prevented: true },
+        ])
+        await dragPage.evaluate(() => window.dragFixture.cancel = false)
+        await move(.75)
+        const accepted = await read()
+        assert.deepEqual(accepted.changes, [first, last], selector + ' resumed held drag')
+        assert.notEqual(accepted.value, initial.value)
+        await dragPage.evaluate(() => window.dragFixture.cancel = true)
+        await dragPage.mouse.up()
+        assert.equal((await read()).captured, false)
+        assert.deepEqual(await dragPage.evaluate(() => window.dragFixture.events), [
+          { type: 'pointermove', trusted: true, prevented: true }, { type: 'pointerup', trusted: true, prevented: true },
+        ])
+        await dragPage.evaluate(() => window.dragFixture.cancel = false)
+        await move(.1)
+        assert.deepEqual(await read(), { ...accepted, captured: false }, selector + ' released hover')
+        await dragPage.getByRole('button', { name: 'Apply color' }).click()
+        assert.deepEqual((await read()).applies, [last], selector + ' selected value')
+        await dragPage.evaluate(() => window.dragFixture.picker.destroy())
+      }
+    }
+    assert.deepEqual(dragErrors, [])
+    console.log(`${engineName}: host-cancelled trusted drag moves retain model and release ownership (6 cases)`)
+  } finally { await dragPage.close() }
+
   if (engineName === 'chromium') {
     // CDP drives Chromium's real composition pipeline; this is not physical
     // IME/keyboard qualification. All colors and pages are local fixtures.
