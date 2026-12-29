@@ -169,7 +169,7 @@ npm run test:browser
 
 `test:package` builds and installs a real tarball into a temporary consumer, checks DOM-free ESM imports and the stylesheet export, and compiles the public types in strict NodeNext and Bundler modes.
 
-`test:browser` starts a local server and runs the shared lifecycle scenarios, trusted mouse input, keyboard behavior, and demo layout checks in Chromium. It also compares 240 colors with an independent browser sRGB Canvas result: all 148 names, in-gamut OKLCH, and the new syntax forms. Unsupported native syntax is listed separately; insufficient OKLCH oracle coverage fails the check. Set `COLOR_PICKER_BROWSER=firefox` or `webkit` to use another installed Playwright browser. `COLOR_PICKER_BROWSER_EXECUTABLE_PATH` selects an existing browser executable. Browser launch failures fail the check; they are never treated as successful tests.
+`test:browser` starts a local server and runs the shared lifecycle scenarios, trusted mouse input, keyboard behavior, and demo layout checks in Chromium. It also compares 241 colors with an independent browser sRGB Canvas result: all 148 names, in-gamut OKLCH, and the new syntax forms. Unsupported native syntax is listed separately; insufficient OKLCH oracle coverage fails the check. Set `COLOR_PICKER_BROWSER=firefox` or `webkit` to use another installed Playwright browser. `COLOR_PICKER_BROWSER_EXECUTABLE_PATH` selects an existing browser executable. Browser launch failures fail the check; they are never treated as successful tests.
 
 Run `npm run check` for all three gates before release. Native EyeDropper UI and assistive technology behavior also require manual verification on the target platforms.
 

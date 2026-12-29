@@ -588,6 +588,7 @@ export async function runColorPickerRegressions(ColorPicker) {
     { input: '#f000', expected: 'rgba(255, 0, 0, 0)', opaque: 'rgb(255, 0, 0)' },
     { input: 'rgb(18 52 86 / 25%)', expected: 'rgba(18, 52, 86, 0.25)' },
     { input: 'rgb(100% 0 50% / .4)', expected: 'rgba(255, 0, 128, 0.4)' },
+    { input: 'rgb(105.5 13.4999 198.5 / .5)', expected: 'rgba(106, 13, 199, 0.5)' },
     { input: 'rgba(2.55e2 +0 0 / 5e-1)', expected: 'rgba(255, 0, 0, 0.5)' },
     { input: 'rgb(18 52 86 / 0%)', expected: 'rgba(18, 52, 86, 0)', opaque: 'rgb(18, 52, 86)' },
     { input: 'hsl(.5turn 100% 50% / 25%)', expected: 'rgba(0, 255, 255, 0.25)' },

@@ -287,6 +287,39 @@ test('fractional RGB half-byte ties survive the HSV round trip', () => {
   }
 })
 
+test('mixed fractional RGB channels preserve exact half-byte ties in every hue sector', () => {
+  const sample = [105.5, 13.4999, 198.5]
+  const cases = [
+    sample, [sample[0], sample[2], sample[1]], [sample[1], sample[0], sample[2]],
+    [sample[1], sample[2], sample[0]], [sample[2], sample[0], sample[1]],
+    [sample[2], sample[1], sample[0]],
+    [244.500000001, 14.5, 185.5], [166.5, 0.5, 251.500000001],
+    [253.499999999, 19.5, 242.5], [244.5, 1.499999999, 249.5],
+    [239.5, 11.5, 249.500000001], [246.500000001, 1.5, 129.5],
+  ]
+  // Exercise all three channels independently: exact ties and values on
+  // either side must not be conflated. Expected bytes are rounded directly,
+  // independently of the HSV conversion or its tolerance.
+  let seed = 0x5e17ab3d
+  const random = limit => {
+    seed = (1664525 * seed + 1013904223) >>> 0
+    return (seed >>> 8) % limit
+  }
+  for (let i = 0; i < 12000; i++) {
+    cases.push(Array.from({ length: 3 }, () => random(255) + 0.5 + [-1e-9, 0, 1e-9][random(3)]))
+  }
+  for (const channels of cases) {
+    const css = `rgb(${channels.join(' ')} / .5)`
+    const parsed = parseColorInput(css)
+    assert.ok(parsed, css)
+    const [r, g, b] = channels.map(Math.round)
+    assert.deepEqual(hsvToRgb(parsed.h, parsed.s, parsed.v), { r, g, b }, css)
+    assert.equal(hsvToHex(parsed.h, parsed.s, parsed.v), parseRgbCss(css).hex, css)
+    assert.equal(formatColor(parsed.h, parsed.s, parsed.v, parsed.a, 'RGB'), `rgba(${r}, ${g}, ${b}, 0.5)`, css)
+    assert.equal(formatColor(parsed.h, parsed.s, parsed.v, parsed.a, 'HEX'), parseRgbCss(css).hex + '80', css)
+  }
+})
+
 test('RGB byte rounding preserves values meaningfully below and above half-byte ties', () => {
   for (const byte of [0, 25, 76, 127, 254]) {
     const below = (byte + 0.5 - 1e-9) / 255

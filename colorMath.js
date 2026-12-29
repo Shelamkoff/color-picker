@@ -59,9 +59,11 @@ export function rgbToHsv(r, g, b) {
   const s = max === 0 ? 0 : d / max
   const v = max
   if (d !== 0) {
-    if (max === r) h = 60 * (((g - b) / d + 6) % 6)
-    else if (max === g) h = 60 * ((b - r) / d + 2)
-    else h = 60 * ((r - g) / d + 4)
+    // Scale the local hue first, before adding a sector's angle. Adding a
+    // large offset before multiplication loses precision at RGB byte ties.
+    if (max === r) h = normalizeHue(60 * ((g - b) / d))
+    else if (max === g) h = 120 + 60 * ((b - r) / d)
+    else h = 240 + 60 * ((r - g) / d)
   }
   return { h, s, v }
 }
@@ -94,7 +96,12 @@ export function hsvToRgb(h, s, v) {
   s = clamp(Number.isFinite(s) ? s : 0, 0, 1)
   v = clamp(Number.isFinite(v) ? v : 0, 0, 1)
   const c = v * s
-  const x = c * (1 - Math.abs((h / 60) % 2 - 1))
+  // Interpolate within the selected sector, instead of dividing the full
+  // hue and then subtracting its integer part. Keep the existing final
+  // byte-rounding tolerance, while avoiding extra intermediate rounding.
+  const sector = Math.floor(h / 60)
+  const fraction = (h - sector * 60) / 60
+  const x = c * (sector % 2 === 0 ? fraction : 1 - fraction)
   const m = v - c
   let r, g, b
   if (h < 60) { r = c; g = x; b = 0 }
