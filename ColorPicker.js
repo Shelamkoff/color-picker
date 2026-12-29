@@ -71,6 +71,7 @@ export class ColorPicker {
   #isOpen = false
   #isComposing = false
   #syncedInput = ''
+  #invalidDraftMarked = false
   #alphaGradientColor = ''
   /** @type {(() => void) | null} */
   #stopDrag = null
@@ -390,6 +391,7 @@ export class ColorPicker {
     this.#previewEl.style.setProperty('--oe-preview-color', `rgba(${rgbStr}, ${this.#alpha})`)
     if (syncInput) {
       this.#colorInput.value = this.#formattedColor()
+      this.#invalidDraftMarked = false
       this.#colorInput.removeAttribute('aria-invalid')
     }
     this.#syncedInput = this.#colorInput.value
@@ -415,18 +417,39 @@ export class ColorPicker {
     this.#options.onFormatChange?.(formatted, this.#colorFormat)
   }
 
+  #markDraftInvalid() {
+    this.#invalidDraftMarked = true
+    this.#colorInput?.setAttribute('aria-invalid', 'true')
+  }
+
+  #reconcileVisibleDraftValidity() {
+    // A superseded edit cannot own the model or the replacement interaction,
+    // but its still-visible draft must have the correct validity indication.
+    const input = this.#colorInput
+    if (!this.#isOpen || !input || input.value === this.#syncedInput) return
+    if (!parseColorInput(input.value)) this.#markDraftInvalid()
+    else if (this.#invalidDraftMarked) {
+      this.#invalidDraftMarked = false
+      // Do not remove an unrelated indication installed by the host.
+      if (input.getAttribute('aria-invalid') === 'true') input.removeAttribute('aria-invalid')
+    }
+  }
+
   #syncColorFromInput(apply = false) {
     if (!this.#isOpen || !this.#colorInput) return false
     // A format-only switch leaves a held pointer or screen pick in progress.
     if (!apply && this.#colorInput.value === this.#syncedInput) return true
-    if (!this.#stopInteractions()) return false
+    if (!this.#stopInteractions()) {
+      this.#reconcileVisibleDraftValidity()
+      return false
+    }
     // A form or a host script can replace the visible text without input.
     // Still keep full precision when the rounded display is untouched.
     const value = this.#colorInput.value
     if (value !== this.#syncedInput) {
       const parsed = parseColorInput(value)
       if (!parsed) {
-        this.#colorInput.setAttribute('aria-invalid', 'true')
+        this.#markDraftInvalid()
         return false
       }
       this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = parsed.a
@@ -442,12 +465,16 @@ export class ColorPicker {
 
   #onInputChange() {
     if (!this.#isOpen || !this.#colorInput) return
-    if (!this.#stopInteractions()) return
-    const parsed = parseColorInput(this.#colorInput.value)
-    if (!parsed) {
-      this.#colorInput.setAttribute('aria-invalid', 'true')
+    if (!this.#stopInteractions()) {
+      this.#reconcileVisibleDraftValidity()
       return
     }
+    const parsed = parseColorInput(this.#colorInput.value)
+    if (!parsed) {
+      this.#markDraftInvalid()
+      return
+    }
+    this.#invalidDraftMarked = false
     this.#colorInput.removeAttribute('aria-invalid')
     this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = parsed.a
     this.#updateUI(false)

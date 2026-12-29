@@ -1093,6 +1093,117 @@ export async function runColorPickerRegressions(ColorPicker) {
     } finally { mock.restore() }
   })
 
+  for (const action of ['input', 'apply', 'format']) {
+    test(`invalid visible draft remains marked when ${action} yields to a replacement screen pick`, async () => {
+      const mock = mockEyeDropper()
+      try {
+        const applied = [], changed = [], formats = []
+        const picker = mount({ onApply: color => applied.push(color), onChange: color => changed.push(color), onFormatChange: color => formats.push(color) })
+        const button = control(picker, '.oe-color-btn--eyedropper')
+        const input = control(picker, '.oe-color-hex')
+        button.click()
+        mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+        if (action === 'input') enter(picker, 'invalid')
+        else {
+          input.value = 'invalid'
+          control(picker, action === 'apply' ? '.oe-color-btn--apply' : '.oe-color-format').click()
+        }
+        assert(mock.pending.length === 2 && mock.pending[0].signal.aborted && !mock.pending[1].signal.aborted, 'Wrong replacement ownership')
+        assert(input.value === 'invalid' && input.getAttribute('aria-invalid') === 'true', 'Visible invalid draft lost its error indication')
+        assert(applied.length === 0 && changed.length === 0 && formats.length === 0, 'Superseded action committed a color')
+        mock.pending[1].reject(new DOMException('Cancelled', 'AbortError'))
+        await settle()
+        assert(input.value === 'invalid' && input.getAttribute('aria-invalid') === 'true', 'Cancelling replacement cleared the invalid draft indication')
+        control(picker, '.oe-color-btn--apply').click()
+        press(input, 'Enter')
+        assert(applied.length === 0, 'Invalid draft applied an earlier color')
+        enter(picker, '#0000ff')
+        assert(input.getAttribute('aria-invalid') !== 'true', 'Corrected draft remained marked invalid')
+        assert(changed.length === 1 && changed[0] === 'rgb(0, 0, 255)', 'Corrected draft did not commit exactly once')
+        control(picker, '.oe-color-btn--apply').click()
+        assert(applied.length === 1 && applied[0] === 'rgb(0, 0, 255)', 'Corrected value could not be applied')
+      } finally { mock.restore() }
+    })
+  }
+
+  test('invalid retired text does not mark a newer valid open during screen-pick cancellation', () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      control(picker, '.oe-color-btn--eyedropper').click()
+      mock.pending[0].signal.addEventListener('abort', () => picker.open('#0000ff'), { once: true })
+      const input = enter(picker, 'invalid')
+      assert(input.value === '#0000ff' && input.getAttribute('aria-invalid') !== 'true', 'A retired draft marked the replacement color invalid')
+    } finally { mock.restore() }
+  })
+
+  for (const text of ['invalid', '#123456']) {
+    test(`a newer successful screen pick owns a superseded ${text === 'invalid' ? 'invalid' : 'valid'} draft`, async () => {
+      const mock = mockEyeDropper()
+      try {
+        const changed = []
+        const picker = mount({ onChange: color => changed.push(color) })
+        const button = control(picker, '.oe-color-btn--eyedropper')
+        button.click()
+        mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+        const input = enter(picker, text)
+        assert(input.value === text && (input.getAttribute('aria-invalid') === 'true') === (text === 'invalid'), 'The current visible draft had the wrong validity')
+        assert(changed.length === 0 && mock.pending.length === 2 && !mock.pending[1].signal.aborted, 'The retired text took precedence over the new picker')
+        mock.pending[1].resolve({ sRGBHex: '#00ff00' })
+        await settle()
+        assert(input.value === '#00ff00' && input.getAttribute('aria-invalid') !== 'true', 'The accepted screen color did not replace the draft')
+        assert(changed.length === 1 && changed[0] === 'rgb(0, 255, 0)', 'The newer pick did not commit exactly once')
+      } finally { mock.restore() }
+    })
+  }
+
+  for (const action of ['input', 'apply', 'format']) {
+    test(`corrected visible draft clears stale invalid indication when ${action} yields to a replacement screen pick`, async () => {
+      const mock = mockEyeDropper()
+      try {
+        const applied = [], changed = [], formats = []
+        const picker = mount({ onApply: color => applied.push(color), onChange: color => changed.push(color), onFormatChange: color => formats.push(color) })
+        const button = control(picker, '.oe-color-btn--eyedropper')
+        const input = enter(picker, 'invalid')
+        assert(input.getAttribute('aria-invalid') === 'true', 'Invalid starting draft was not marked')
+        button.click()
+        mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+        if (action === 'input') enter(picker, '#123456')
+        else {
+          input.value = '#123456'
+          control(picker, action === 'apply' ? '.oe-color-btn--apply' : '.oe-color-format').click()
+        }
+        assert(mock.pending.length === 2 && mock.pending[0].signal.aborted && !mock.pending[1].signal.aborted, 'Wrong replacement ownership')
+        assert(input.value === '#123456' && input.getAttribute('aria-invalid') !== 'true', 'The corrected visible draft retained an invalid indication')
+        assert(applied.length === 0 && changed.length === 0 && formats.length === 0, 'Superseded action committed a color')
+        mock.pending[1].reject(new DOMException('Cancelled', 'AbortError'))
+        await settle()
+        assert(input.value === '#123456' && input.getAttribute('aria-invalid') !== 'true', 'Cancelling replacement restored the invalid indication')
+        control(picker, '.oe-color-btn--apply').click()
+        assert(applied.length === 1 && applied[0] === 'rgb(18, 52, 86)', 'Corrected visible draft could not be applied later')
+      } finally { mock.restore() }
+    })
+  }
+
+  test('a superseded valid draft does not clear unrelated host validity', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      const button = control(picker, '.oe-color-btn--eyedropper')
+      const input = enter(picker, 'invalid')
+      input.setAttribute('aria-invalid', 'grammar')
+      input.setCustomValidity('Host validation')
+      button.click()
+      mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+      enter(picker, '#123456')
+      assert(input.getAttribute('aria-invalid') === 'grammar' && input.validationMessage === 'Host validation', 'The retired action cleared host validation')
+      assert(!mock.pending[1].signal.aborted, 'The retired draft canceled the new screen pick')
+      mock.pending[1].reject(new DOMException('Cancelled', 'AbortError'))
+      await settle()
+      assert(input.getAttribute('aria-invalid') === 'grammar' && input.validationMessage === 'Host validation', 'Screen pick cancellation cleared host validation')
+    } finally { mock.restore() }
+  })
+
   for (const item of cases) {
     try {
       await item.run()
