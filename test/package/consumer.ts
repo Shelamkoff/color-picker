@@ -42,6 +42,8 @@ new ColorPicker({ showRemove: 'yes' })
 formatColor(0, 1, 1, 1, 'LAB')
 // @ts-expect-error Alpha is a number.
 picker.open('#fff', '0.5')
+// @ts-expect-error Null is not an omitted numeric alpha.
+picker.open('#fff', null)
 // @ts-expect-error Format names are immutable.
 COLOR_FORMATS.push('RGB')
 

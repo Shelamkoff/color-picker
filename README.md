@@ -91,7 +91,7 @@ The default stylesheet positions the picker as an absolute dropdown below a posi
 | `close()` | Hides the picker, ends an active drag, and aborts pending EyeDropper work. |
 | `destroy()` | Removes owned DOM and listeners. It is safe to call repeatedly; `open()` throws after destruction. |
 
-`open()` accepts the formats listed below. Invalid color or non-finite alpha throws without changing the current state. A separately supplied finite alpha value is clamped to `0..1`.
+`open()` accepts the formats listed below. Invalid color or non-finite alpha throws without changing the current state. A separately supplied finite alpha value is clamped to `0..1`. Omitting alpha (or passing `undefined`) uses the parsed color’s alpha; `null` is not a valid override.
 
 ## Color utilities
 

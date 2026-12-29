@@ -141,7 +141,7 @@ export class ColorPicker {
     if (this.#destroyed) throw new Error('Cannot open a destroyed ColorPicker')
     const parsed = parseColorInput(hex)
     if (!parsed) throw new TypeError(`Invalid color: ${hex}`)
-    const resolvedAlpha = alpha ?? parsed.a
+    const resolvedAlpha = alpha === undefined ? parsed.a : alpha
     if (!Number.isFinite(resolvedAlpha)) throw new RangeError('Color alpha must be a finite number')
     if (!this.#stopInteractions()) return
     this.#hue = parsed.h

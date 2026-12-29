@@ -95,11 +95,15 @@ export async function runColorPickerRegressions(ColorPicker) {
     picker.open('rgba(255, 0, 0, 0.25)')
     const input = control(picker, '.oe-color-hex')
     const before = input.value
-    let failure
-    try { picker.open('#00ff00', NaN) } catch (error) { failure = error }
-    assert(failure instanceof RangeError, 'Invalid alpha was not rejected')
-    control(picker, '.oe-color-btn--apply').click()
-    assert(input.value === before && applied.at(-1) === 'rgba(255, 0, 0, 0.25)', 'Rejected open partially replaced the current color')
+    for (const alpha of [NaN, null, Infinity, '0.5']) {
+      let failure
+      try { picker.open('#00ff00', alpha) } catch (error) { failure = error }
+      assert(failure instanceof RangeError, 'Invalid alpha was not rejected: ' + alpha)
+      control(picker, '.oe-color-btn--apply').click()
+      assert(input.value === before && applied.at(-1) === 'rgba(255, 0, 0, 0.25)', 'Rejected open partially replaced the current color')
+    }
+    picker.open('#00ff0080', undefined)
+    assert(input.value === '#00ff0080', 'Undefined alpha should retain the parsed opacity')
   })
 
   test('invalid options fail at construction', () => {
