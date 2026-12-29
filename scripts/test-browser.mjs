@@ -57,6 +57,52 @@ try {
     }
   }
 
+  if (engineName === 'chromium') {
+    // CDP drives Chromium's real composition pipeline; this is not physical
+    // IME/keyboard qualification. All colors and pages are local fixtures.
+    const imePage = await browser.newPage()
+    const session = await imePage.context().newCDPSession(imePage)
+    const url = `${origin}/__color_picker_ime_fixture__`
+    await imePage.route(url, route => route.fulfill({ contentType: 'text/html', body:
+      '<!doctype html><link rel="stylesheet" href="/colorPicker.css"><div id="anchor" style="position:relative"></div><button id="outside">Outside</button>' }))
+    const imeErrors = []
+    imePage.on('pageerror', error => imeErrors.push(error.message))
+    try {
+      for (const action of ['commit same', 'commit other', 'cancel', 'blur']) {
+        await imePage.goto(url)
+        await imePage.evaluate(async () => {
+          const { ColorPicker } = await import('/index.js')
+          window.imeChanges = []
+          window.imePicker = new ColorPicker({ onChange: color => window.imeChanges.push(color) })
+          document.querySelector('#anchor').append(window.imePicker.element)
+          window.imePicker.open('#ff0000')
+          const input = window.imePicker.element.querySelector('input')
+          input.focus(); input.select()
+        })
+        const read = () => imePage.evaluate(() => {
+          const input = window.imePicker.element.querySelector('input')
+          return { value: input.value, invalid: input.getAttribute('aria-invalid'), changes: window.imeChanges.slice(),
+            preview: window.imePicker.element.querySelector('.oe-color-preview').style.getPropertyValue('--oe-preview-color') }
+        })
+        await session.send('Input.imeSetComposition', { text: 'blue', selectionStart: 4, selectionEnd: 4 })
+        assert.deepEqual(await read(), { value: 'blue', invalid: null, changes: [], preview: 'rgba(255, 0, 0, 1)' })
+        if (action === 'commit same') await session.send('Input.insertText', { text: 'blue' })
+        else if (action === 'commit other') await session.send('Input.insertText', { text: 'green' })
+        else if (action === 'cancel') await session.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+        else await imePage.locator('#outside').focus()
+        const value = action === 'cancel' ? '' : action === 'commit other' ? 'green' : 'blue'
+        const changes = action === 'cancel' ? [] : [action === 'commit other' ? 'rgb(0, 128, 0)' : 'rgb(0, 0, 255)']
+        const preview = action === 'cancel' ? 'rgba(255, 0, 0, 1)' : action === 'commit other' ? 'rgba(0, 128, 0, 1)' : 'rgba(0, 0, 255, 1)'
+        await imePage.waitForFunction(({ value, changes }) => window.imePicker.element.querySelector('input').value === value &&
+          JSON.stringify(window.imeChanges) === JSON.stringify(changes), { value, changes })
+        assert.deepEqual(await read(), { value, invalid: action === 'cancel' ? 'true' : null, changes, preview })
+        await imePage.evaluate(() => window.imePicker.destroy())
+      }
+      assert.deepEqual(imeErrors, [])
+      console.log('chromium: controlled native composition commits once, cancels without a color change and commits on blur (4 cases)')
+    } finally { await imePage.close() }
+  }
+
   const page = await browser.newPage({ viewport: { width: 1000, height: 750 } })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))

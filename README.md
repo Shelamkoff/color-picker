@@ -138,7 +138,7 @@ Validation retains the API's strict range checks: RGB channels must be in `0..25
 
 - Saturation/value, hue, and alpha controls support pointer, touch, and keyboard input.
 - EyeDropper is shown only when the browser exposes the native API. Opening again, closing, or destroying the picker aborts pending selection and ignores stale results.
-- Escape closes the picker from any control. Invalid text is marked with `aria-invalid` and cannot be applied. Enter and Escape in the value input do not apply or close the picker during an active IME composition.
+- Escape closes the picker from any control. Invalid text is marked with `aria-invalid` and cannot be applied. Enter and Escape in the value input do not apply or close the picker during an active IME composition. Provisional composition text does not publish a color change. A completed valid draft commits once; cancelling or replacing a composition does not commit its provisional color.
 - The picker never persists values itself. `onApply`, `onChange`, and `onRemove` are integration callbacks owned by the host.
 - CSS custom properties prefixed with `--oe-` can override the standalone fallback theme.
 

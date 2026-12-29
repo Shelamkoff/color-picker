@@ -49,6 +49,8 @@ function appendIcon(button, pathData, size = '16') {
  * }} ColorPickerOptions
  */
 
+/** @typedef {{version: number, edited: boolean, data: string, value: string, ended: boolean, committed: boolean}} CompositionDraft */
+
 /**
  * Reusable color picker UI component.
  * Renders SV area, hue bar, alpha bar, format toggle, hex input, eyedropper, apply/remove buttons.
@@ -70,6 +72,8 @@ export class ColorPicker {
   #destroyed = false
   #isOpen = false
   #isComposing = false
+  /** @type {CompositionDraft | null} */
+  #compositionDraft = null
   #syncedInput = ''
   #invalidDraftMarked = false
   #alphaGradientColor = ''
@@ -146,7 +150,7 @@ export class ColorPicker {
     const resolvedAlpha = alpha === undefined ? parsed.a : alpha
     if (!Number.isFinite(resolvedAlpha)) throw new RangeError('Color alpha must be a finite number')
     if (!this.#stopInteractions()) return
-    this.#isComposing = false
+    this.#resetComposition()
     this.#hue = parsed.h
     this.#sat = parsed.s
     this.#val = parsed.v
@@ -158,7 +162,7 @@ export class ColorPicker {
 
   close() {
     this.#isOpen = false
-    this.#isComposing = false
+    this.#resetComposition()
     if (!this.#stopInteractions()) return
     this.#el.style.display = 'none'
   }
@@ -167,7 +171,7 @@ export class ColorPicker {
     if (this.#destroyed) return
     this.#destroyed = true
     this.#isOpen = false
-    this.#isComposing = false
+    this.#resetComposition()
     this.#stopInteractions()
     this.#listenerController.abort()
     this.#options = {}
@@ -272,11 +276,17 @@ export class ColorPicker {
     this.#colorInput.spellcheck = false
     this.#colorInput.setAttribute('aria-label', 'Color value')
     this.#colorInput.addEventListener('compositionstart', () => {
-      if (this.#isOpen) this.#isComposing = true
+      if (!this.#isOpen || !this.#colorInput) return
+      this.#isComposing = true
+      this.#compositionDraft = { version: this.#asyncVersion, edited: false, data: '', value: this.#colorInput.value,
+        ended: false, committed: false }
     }, { signal: this.#listenerController.signal })
-    const endComposition = () => { this.#isComposing = false }
-    this.#colorInput.addEventListener('compositionend', endComposition, { signal: this.#listenerController.signal })
-    this.#colorInput.addEventListener('blur', endComposition, { signal: this.#listenerController.signal })
+    this.#colorInput.addEventListener('compositionend', (e) => this.#finishComposition(e), { signal: this.#listenerController.signal })
+    this.#colorInput.addEventListener('blur', () => {
+      // A blur may abandon composition without an end event. Do not discard
+      // a genuinely completed draft still waiting for its final input.
+      if (this.#isComposing) this.#resetComposition()
+    }, { signal: this.#listenerController.signal })
     this.#colorInput.addEventListener('keydown', (e) => {
       if (!this.#canHandleKey(e)) return
       // Tab belongs to native focus navigation and the embedding host.
@@ -291,7 +301,7 @@ export class ColorPicker {
         this.close()
       }
     }, { signal: this.#listenerController.signal })
-    this.#colorInput.addEventListener('input', () => this.#onInputChange(), { signal: this.#listenerController.signal })
+    this.#colorInput.addEventListener('input', (e) => this.#onInputChange(/** @type {InputEvent} */ (e)), { signal: this.#listenerController.signal })
 
     // Eyedropper
     const eyedropperBtn = ce('button', 'oe-color-btn oe-color-btn--eyedropper', { type: 'button' })
@@ -390,6 +400,8 @@ export class ColorPicker {
     this.#svCursor.style.borderColor = (this.#val > 0.6 && this.#sat < 0.4) ? '#333' : '#fff'
     this.#previewEl.style.setProperty('--oe-preview-color', `rgba(${rgbStr}, ${this.#alpha})`)
     if (syncInput) {
+      // A newer control selection replaces the input and retires its IME draft.
+      this.#resetComposition()
       this.#colorInput.value = this.#formattedColor()
       this.#invalidDraftMarked = false
       this.#colorInput.removeAttribute('aria-invalid')
@@ -440,7 +452,9 @@ export class ColorPicker {
   #syncColorFromInput(apply = false) {
     if (!this.#isOpen || !this.#colorInput) return false
     // A format-only switch leaves a held pointer or screen pick in progress.
-    if (!apply && this.#colorInput.value === this.#syncedInput) return true
+    // While composing, it formats the committed color rather than treating
+    // the unfinished draft as a new selection.
+    if (!apply && (this.#isComposing || this.#colorInput.value === this.#syncedInput)) return true
     if (!this.#stopInteractions()) {
       this.#reconcileVisibleDraftValidity()
       return false
@@ -465,13 +479,84 @@ export class ColorPicker {
     this.#options.onApply?.(this.#toCss())
   }
 
-  #onInputChange() {
+  #resetComposition() {
+    this.#isComposing = false
+    this.#compositionDraft = null
+  }
+
+  /** @param {CompositionEvent} event */
+  #finishComposition(event) {
+    const draft = this.#compositionDraft
+    this.#isComposing = false
+    if (!draft || draft.version !== this.#asyncVersion || !this.#isOpen) {
+      this.#compositionDraft = null
+      return
+    }
+    draft.ended = true
+    const finalData = event.data ?? ''
+    // Engines can deliver the final input before or after compositionend.
+    // Coalesce the completed draft; when final data is different and the
+    // field still contains the provisional text, wait for that final input.
+    queueMicrotask(() => {
+      if (this.#compositionDraft !== draft || draft.committed || draft.version !== this.#asyncVersion || !this.#isOpen) return
+      if ((draft.edited && draft.data === finalData) || this.#colorInput?.value !== draft.value) this.#commitInputChange(draft)
+    })
+  }
+
+  /** @param {InputEvent} event */
+  #onInputChange(event) {
     if (!this.#isOpen || !this.#colorInput) return
-    if (!this.#stopInteractions()) {
+    const draft = this.#compositionDraft
+    if (this.#isComposing) {
+      // Preserve current interaction retirement and visible validity, but
+      // do not publish an in-progress IME candidate as a committed color.
+      if (!draft || draft.version !== this.#asyncVersion || !this.#stopInteractions()) {
+        this.#reconcileVisibleDraftValidity()
+        return
+      }
+      if (this.#compositionDraft !== draft || !this.#isComposing) return
+      draft.version = this.#asyncVersion
+      draft.edited = true
+      draft.data = event.data ?? ''
+      draft.value = this.#colorInput.value
       this.#reconcileVisibleDraftValidity()
       return
     }
-    const parsed = parseColorInput(this.#colorInput.value)
+    if (draft?.ended && draft.version === this.#asyncVersion) {
+      if (!draft.committed) {
+        this.#commitInputChange(draft)
+        return
+      }
+      this.#compositionDraft = null
+      // A matching final input following compositionend is the same edit.
+      if (this.#colorInput.value === draft.value && (event.isComposing || event.inputType === 'insertCompositionText' || event.inputType === 'insertText')) return
+    } else if (draft) this.#compositionDraft = null
+    // An old composition input can arrive after a newer open/close or edit.
+    if (event.isComposing || event.inputType === 'insertCompositionText') {
+      this.#reconcileVisibleDraftValidity()
+      return
+    }
+    this.#commitInputChange()
+  }
+
+  /** @param {CompositionDraft | null} [draft] */
+  #commitInputChange(draft = null) {
+    if (!this.#isOpen || !this.#colorInput || !this.#stopInteractions()) {
+      this.#reconcileVisibleDraftValidity()
+      return
+    }
+    const value = this.#colorInput.value
+    if (draft) {
+      if (this.#compositionDraft !== draft) return
+      draft.committed = true
+      draft.value = value
+      draft.version = this.#asyncVersion
+      if (value === this.#syncedInput) {
+        this.#reconcileVisibleDraftValidity()
+        return
+      }
+    }
+    const parsed = parseColorInput(value)
     if (!parsed) {
       this.#markDraftInvalid()
       return

@@ -793,6 +793,159 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied.join() === 'rgb(255, 0, 0)', 'Rejected open changed the current color')
   })
 
+  function composingInput(input, value, data, isComposing = true) {
+    input.value = value
+    input.dispatchEvent(new window.InputEvent('input', {
+      bubbles: true, isComposing, inputType: 'insertCompositionText', data,
+    }))
+  }
+
+  function composition(input, type, data = '') {
+    const event = new window.CompositionEvent(type, { bubbles: true, data })
+    // Happy DOM currently omits CompositionEvent.data; model the native
+    // read-only event value explicitly there, not the picker behavior.
+    if (event.data === undefined) Object.defineProperty(event, 'data', { value: data })
+    input.dispatchEvent(event)
+  }
+
+  for (const order of ['input before compositionend', 'compositionend before input', 'same final input']) {
+    test(`IME publishes a committed draft once (${order})`, async () => {
+      const changes = [], applies = []
+      const picker = mount({ onChange: value => changes.push(value), onApply: value => applies.push(value) })
+      const input = control(picker, '.oe-color-hex')
+      const preview = control(picker, '.oe-color-preview')
+      const before = preview.style.getPropertyValue('--oe-preview-color')
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      assert(changes.length === 0 && preview.style.getPropertyValue('--oe-preview-color') === before,
+        'A provisional valid composition published a committed color')
+      if (order === 'input before compositionend') {
+        composingInput(input, 'green', 'green')
+        assert(changes.length === 0, 'Final composing input published before completion')
+        composition(input, 'compositionend', 'green')
+      } else if (order === 'compositionend before input') {
+        composition(input, 'compositionend', 'green')
+        await settle()
+        assert(changes.length === 0, 'A not-yet-updated final field committed the old provisional composition')
+        composingInput(input, 'green', 'green', false)
+      } else {
+        composition(input, 'compositionend', 'blue')
+      }
+      await settle()
+      const expected = order === 'same final input' ? 'rgb(0, 0, 255)' : 'rgb(0, 128, 0)'
+      assert(changes.join() === expected, 'Expected exactly one completed color: ' + changes.join(' | '))
+      composingInput(input, input.value, order === 'same final input' ? 'blue' : 'green', false)
+      await settle()
+      assert(changes.join() === expected, 'Duplicate final input emitted a second committed change')
+      press(input, 'Enter')
+      assert(applies.join() === expected, 'Completed IME draft could not be applied')
+      enter(picker, 'yellow')
+      assert(changes.at(-1) === 'rgb(255, 255, 0)' && changes.length === 2, 'Ordinary live input no longer commits')
+    })
+  }
+
+  test('a composition with only a final input still commits it once', async () => {
+    const changes = []
+    const picker = mount({ onChange: value => changes.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    input.focus(); composition(input, 'compositionstart')
+    composition(input, 'compositionend', 'blue'); await settle()
+    assert(changes.length === 0, 'Composition with no field edit emitted a color')
+    composingInput(input, 'blue', 'blue', false); await settle()
+    composingInput(input, 'blue', 'blue', false)
+    assert(changes.join() === 'rgb(0, 0, 255)', 'Final-only composition lost or duplicated its color')
+  })
+
+  for (const finalValue of ['', '#ff0000']) {
+    test(`cancelled composition leaves the prior model and draft validity (${finalValue || 'empty'})`, async () => {
+      const changes = [], applies = []
+      const picker = mount({ onChange: value => changes.push(value), onApply: value => applies.push(value) })
+      const input = control(picker, '.oe-color-hex')
+      const preview = control(picker, '.oe-color-preview')
+      const before = preview.style.getPropertyValue('--oe-preview-color')
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      composingInput(input, finalValue, '')
+      composition(input, 'compositionend', '')
+      await settle()
+      assert(changes.length === 0 && preview.style.getPropertyValue('--oe-preview-color') === before,
+        'Cancelled composition left a provisional color in the model')
+      assert((input.getAttribute('aria-invalid') === 'true') === !finalValue, 'Cancelled draft validity was stale')
+      press(input, 'Enter')
+      assert(applies.join() === (finalValue ? 'rgb(255, 0, 0)' : ''), 'Cancelled draft applied a provisional color')
+    })
+  }
+
+  test('a completed composition followed by blur still commits once', async () => {
+    const changes = []
+    const picker = mount({ onChange: value => changes.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    const other = document.createElement('button'); document.body.append(other)
+    try {
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      composition(input, 'compositionend', 'blue')
+      other.focus(); await settle()
+      assert(changes.join() === 'rgb(0, 0, 255)', 'Blur lost or duplicated the completed composition')
+      assert(document.activeElement === other, 'Composition completion stole host focus')
+    } finally { other.remove() }
+  })
+
+  for (const action of ['reopen', 'close/reopen', 'slider']) {
+    test(`a newer ${action} owns color instead of a queued completed composition`, async () => {
+      const changes = [], applies = []
+      const picker = mount({ onChange: value => changes.push(value), onApply: value => applies.push(value) })
+      const input = control(picker, '.oe-color-hex')
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      composition(input, 'compositionend', 'blue')
+      if (action === 'slider') press(control(picker, '.oe-color-hue'), 'PageUp')
+      else {
+        if (action === 'close/reopen') picker.close()
+        picker.open('#123456')
+      }
+      await settle()
+      const expected = action === 'slider' ? 'rgb(255, 43, 0)' : 'rgb(18, 52, 86)'
+      assert(changes.join() === (action === 'slider' ? expected : ''), 'Superseded composition emitted a color: ' + changes.join(' | '))
+      press(input, 'Enter')
+      assert(applies.join() === expected, 'Queued composition replaced a newer interaction')
+    })
+  }
+
+  test('format switching during active composition uses the committed color and retires the draft', async () => {
+    const changes = [], formats = [], applies = []
+    const picker = mount({ onChange: value => changes.push(value), onFormatChange: (value, format) => formats.push([value, format]), onApply: value => applies.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    input.focus(); composition(input, 'compositionstart')
+    composingInput(input, 'blue', 'blue')
+    control(picker, '.oe-color-format').click()
+    composition(input, 'compositionend', 'blue'); await settle()
+    assert(changes.length === 0 && formats.length === 1 && formats[0][1] === 'RGB', 'Format switch published a provisional color')
+    assert(input.value === 'rgb(255, 0, 0)', 'Format switch used the unfinished draft')
+    press(input, 'Enter')
+    assert(applies.join() === 'rgb(255, 0, 0)', 'Retired composition blocked the new format')
+  })
+
+  test('a superseding screen-pick request cannot be cancelled by composition completion', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      const input = control(picker, '.oe-color-hex'), button = control(picker, '.oe-color-btn--eyedropper')
+      button.click()
+      mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      composition(input, 'compositionend', 'blue'); await settle()
+      assert(changes.length === 0 && mock.pending.length === 2 && !mock.pending[1].signal.aborted,
+        'Superseded composing draft cancelled or replaced the current screen pick')
+      mock.pending[1].resolve({ sRGBHex: '#00ff00' }); await settle()
+      assert(changes.join() === 'rgb(0, 255, 0)' && input.value === '#00ff00', 'Current mocked screen selection lost ownership')
+      mock.pending[0].resolve({ sRGBHex: '#0000ff' }); await settle()
+      assert(changes.length === 1, 'Retired mocked screen-selection result escaped')
+    } finally { mock.restore() }
+  })
+
   test('IME keys with keyCode 229 cannot apply or close the picker', () => {
     let applied = 0
     const picker = mount({ onApply: () => applied++ })
