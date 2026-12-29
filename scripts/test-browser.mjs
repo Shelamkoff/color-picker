@@ -222,6 +222,80 @@ try {
   })
   console.log(`${engineName}: same-origin iframe ownership, input and EyeDropper cancellation PASS`)
 
+  const focusPage = await browser.newPage()
+  const focusErrors = []
+  focusPage.on('pageerror', error => focusErrors.push(error.message))
+  try {
+    await focusPage.goto(`${origin}/test/browser/lifecycle.html?frame-focus`)
+    const fixture = await focusPage.evaluateHandle(async () => {
+      const { ColorPicker } = await import('/index.js')
+      const frame = document.createElement('iframe')
+      document.body.append(frame)
+      const doc = frame.contentDocument
+      const host = doc.createElement('div')
+      const before = doc.createElement('button')
+      const after = doc.createElement('button')
+      before.textContent = 'Previous host control'
+      after.textContent = 'Next host control'
+      doc.body.append(host)
+      host.append(before)
+      const applied = []
+      const picker = new ColorPicker({ ownerDocument: doc, onApply: color => applied.push(color) })
+      host.append(picker.element, after)
+      picker.open('#123456')
+      const input = picker.element.querySelector('.oe-color-hex')
+      const format = picker.element.querySelector('.oe-color-format')
+      const eyeDropper = picker.element.querySelector('.oe-color-btn--eyedropper')
+      const apply = picker.element.querySelector('.oe-color-btn--apply')
+      const next = eyeDropper.style.display === 'none' ? apply : eyeDropper
+      const state = { frame, doc, picker, input, format, before, after, next, applied, keys: [], intercept: false }
+      host.addEventListener('keydown', event => {
+        state.keys.push([event.key, event.shiftKey])
+        if (state.intercept && event.target === input && event.key === 'Tab') {
+          event.preventDefault()
+          ;(event.shiftKey ? before : after).focus()
+        }
+      })
+      return state
+    })
+    try {
+      const checkTab = async (direction, expected) => {
+        await fixture.evaluate(state => { state.keys.length = 0; state.input.focus() })
+        await focusPage.keyboard.press(direction)
+        const result = await fixture.evaluate((state, target) => ({
+          focused: state.doc.activeElement === state[target], keys: state.keys,
+        }), expected)
+        assert.deepEqual(result, { focused: true, keys: [['Tab', direction === 'Shift+Tab']] })
+      }
+      // With no interception, the browser's normal focus sequence is unchanged.
+      await checkTab('Tab', 'next')
+      await checkTab('Shift+Tab', 'format')
+      // The embedding dialog can also manage navigation in both directions.
+      await fixture.evaluate(state => { state.intercept = true })
+      await checkTab('Tab', 'after')
+      await checkTab('Shift+Tab', 'before')
+      await fixture.evaluate(state => { state.keys.length = 0; state.format.focus() })
+      await focusPage.keyboard.press('Tab')
+      assert.deepEqual(await fixture.evaluate(state => ({
+        focused: state.doc.activeElement === state.input, keys: state.keys,
+      })), { focused: true, keys: [['Tab', false]] })
+      await fixture.evaluate(state => { state.keys.length = 0; state.input.focus() })
+      await focusPage.keyboard.press('ArrowLeft')
+      await focusPage.keyboard.press('a')
+      await fixture.evaluate(state => state.picker.open('#123456'))
+      await focusPage.keyboard.press('Enter')
+      await focusPage.keyboard.press('Escape')
+      assert.deepEqual(await fixture.evaluate(state => ({
+        keys: state.keys, applied: state.applied, closed: state.picker.element.style.display === 'none',
+      })), { keys: [], applied: ['rgb(18, 52, 86)'], closed: true })
+      assert.deepEqual(focusErrors, [], 'frame-owned focus fixture emitted a page error')
+      console.log(`${engineName}: frame-owned input Tab works with native and host-managed focus in both directions PASS`)
+    } finally {
+      await fixture.evaluate(state => { state.picker.destroy(); state.frame.remove() })
+      await fixture.dispose()
+    }
+  } finally { await focusPage.close() }
+
   const restrictedPage = await browser.newPage()
   try {
     const url = `${origin}/strict-consumer`

@@ -635,6 +635,30 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied.at(-1) === 'rgb(18, 52, 86)', 'Invalid input left the picker unusable')
   })
 
+  test('the value input leaves Tab to host focus management without exposing handled keys', () => {
+    const applied = []
+    const picker = mount({ onApply: color => applied.push(color) })
+    const input = control(picker, '.oe-color-hex')
+    const seen = []
+    const listener = event => seen.push([event.key, event.shiftKey])
+    document.body.addEventListener('keydown', listener)
+    try {
+      for (const shiftKey of [false, true]) {
+        const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+        input.dispatchEvent(tab)
+        assert(!tab.defaultPrevented, 'The picker prevented native Tab navigation')
+      }
+      press(input, 'ArrowLeft')
+      press(input, 'a')
+      press(input, 'Enter')
+      assert(applied.join() === 'rgb(255, 0, 0)', 'Enter did not apply the current color')
+      press(input, 'Escape')
+      assert(picker.element.style.display === 'none', 'Escape did not close the picker')
+      assert(JSON.stringify(seen) === JSON.stringify([['Tab', false], ['Tab', true]]),
+        'Host did not receive only unhandled Tab directions: ' + JSON.stringify(seen))
+    } finally { document.body.removeEventListener('keydown', listener) }
+  })
+
   test('sliders respect host shortcuts, canceled events and IME confirmation', () => {
     const changes = []
     const picker = mount({ onChange: color => changes.push(color) })

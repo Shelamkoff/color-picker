@@ -69,7 +69,7 @@ picker.open('#3366ffcc')
 
 The component is created hidden. Call `open()` whenever the UI must be shown and `destroy()` when its owner is disposed.
 
-The default stylesheet positions the picker as an absolute dropdown below a positioned parent. The inline example overrides only positioning; avoid overriding `display`, because `open()` and `close()` own visibility. For a popup, mount the element inside a relatively positioned anchor and let the host manage placement, outside-click dismissal, initial focus, and focus restoration.
+The default stylesheet positions the picker as an absolute dropdown below a positioned parent. The inline example overrides only positioning; avoid overriding `display`, because `open()` and `close()` own visibility. For a popup, mount the element inside a relatively positioned anchor and let the host manage placement, outside-click dismissal, initial focus, and focus restoration. Tab and Shift+Tab remain available to native and host-managed focus navigation.
 
 ## Options
 

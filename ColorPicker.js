@@ -268,6 +268,8 @@ export class ColorPicker {
     this.#colorInput.setAttribute('aria-label', 'Color value')
     this.#colorInput.addEventListener('keydown', (e) => {
       if (!this.#canHandleKey(e)) return
+      // Tab belongs to native focus navigation and the embedding host.
+      if (e.key === 'Tab') return
       e.stopPropagation()
       if (e.key === 'Enter') {
         e.preventDefault()
