@@ -568,6 +568,8 @@ export class ColorPicker {
     }
     const onMove = (/** @type {PointerEvent} */ ev) => {
       if (!active || ev.pointerId !== pointerId) return
+      // Without capture the mouse can be released outside this document.
+      if (ev.pointerType === 'mouse' && (ev.buttons & 1) === 0) return stop()
       ev.preventDefault()
       update(ev)
     }

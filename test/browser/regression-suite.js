@@ -278,6 +278,41 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  test('a missed mouse release outside the document ends the fallback drag on return', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    hue.setPointerCapture = () => {}
+    hue.hasPointerCapture = () => false
+    const listeners = trackDragListeners()
+    try {
+      pointer(hue, 'pointerdown')
+      pointer(document.body, 'pointermove', { buttons: 0, button: -1 })
+      assert(changes === 1, 'Hover after an outside release changed the color')
+      assert(listeners.count() === 0, 'Lost mouse release left document listeners attached')
+      pointer(hue, 'pointerdown', { pointerId: 12 })
+      pointer(hue, 'pointerup', { pointerId: 12 })
+      assert(changes === 2, 'The stale gesture blocked the next drag')
+    } finally {
+      picker.destroy()
+      listeners.restore()
+    }
+  })
+
+  for (const remaining of [2, 4]) {
+    test(`releasing the primary mouse button ends a drag with buttons=${remaining}`, () => {
+      let changes = 0
+      const picker = mount({ onChange: () => changes++ })
+      const hue = control(picker, '.oe-color-hue')
+      pointer(hue, 'pointerdown')
+      pointer(hue, 'pointermove', { buttons: remaining | 1, button: -1 })
+      assert(changes === 2, 'An additional mouse button interrupted the drag')
+      pointer(hue, 'pointermove', { buttons: remaining, button: 0 })
+      pointer(hue, 'pointermove', { buttons: remaining, button: -1 })
+      assert(changes === 2, 'A secondary button kept the drag alive')
+    })
+  }
+
   test('capture loss on a previous target does not end the active slider drag', () => {
     let changes = 0
     const picker = mount({ onChange: () => changes++ })
