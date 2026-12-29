@@ -426,8 +426,10 @@ export class ColorPicker {
     // A superseded edit cannot own the model or the replacement interaction,
     // but its still-visible draft must have the correct validity indication.
     const input = this.#colorInput
-    if (!this.#isOpen || !input || input.value === this.#syncedInput) return
-    if (!parseColorInput(input.value)) this.#markDraftInvalid()
+    if (!this.#isOpen || !input) return
+    // Returning to the last synchronized (possibly rounded) value is valid
+    // without reparsing it, even after an invalid draft was marked.
+    if (input.value !== this.#syncedInput && !parseColorInput(input.value)) this.#markDraftInvalid()
     else if (this.#invalidDraftMarked) {
       this.#invalidDraftMarked = false
       // Do not remove an unrelated indication installed by the host.

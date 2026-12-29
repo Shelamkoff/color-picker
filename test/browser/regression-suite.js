@@ -1185,6 +1185,64 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+
+  for (const [format, switches] of [['HEX', 0], ['RGB', 1], ['HSL', 2]]) {
+    for (const action of ['input', 'apply']) {
+      for (const hostValidity of [false, true]) {
+        test(`restoring the exact synced ${format} draft during superseded ${action} preserves current validity (host=${hostValidity})`, async () => {
+          const mock = mockEyeDropper()
+          try {
+            const applied = [], changed = [], formats = []
+            const picker = mount({ onApply: color => applied.push(color), onChange: color => changed.push(color), onFormatChange: color => formats.push(color) })
+            picker.open('rgb(18.5 52.125 86.75 / .145)')
+            const formatButton = control(picker, '.oe-color-format')
+            for (let i = 0; i < switches; i++) formatButton.click()
+            assert(formatButton.textContent === format, 'Wrong starting format')
+            formats.length = 0
+            const input = control(picker, '.oe-color-hex')
+            const synced = input.value
+            const preview = control(picker, '.oe-color-preview')
+            const originalPreview = preview.style.getPropertyValue('--oe-preview-color')
+            enter(picker, 'invalid')
+            assert(input.getAttribute('aria-invalid') === 'true', 'Invalid starting draft was not marked')
+
+            if (hostValidity) {
+              input.setAttribute('aria-invalid', 'grammar')
+              input.setCustomValidity('Host validation')
+            }
+            const screen = control(picker, '.oe-color-btn--eyedropper')
+            const apply = control(picker, '.oe-color-btn--apply')
+            screen.click()
+            mock.pending[0].signal.addEventListener('abort', () => screen.click(), { once: true })
+            if (action === 'input') enter(picker, synced)
+            else {
+              input.value = synced
+              apply.click()
+            }
+
+            const expectedValidity = hostValidity ? 'grammar' : null
+            const expectedMessage = hostValidity ? 'Host validation' : ''
+            assert(input.value === synced && input.getAttribute('aria-invalid') === expectedValidity &&
+              input.validationMessage === expectedMessage, 'Synced valid draft retained a stale indication or lost host validation')
+            assert(preview.style.getPropertyValue('--oe-preview-color') === originalPreview, 'A retired edit changed the precise color')
+            assert(mock.pending.length === 2 && mock.pending[0].signal.aborted && !mock.pending[1].signal.aborted, 'Wrong replacement ownership')
+            assert(applied.length === 0 && changed.length === 0 && formats.length === 0, 'Superseded action committed a color')
+
+            mock.pending[1].reject(new DOMException('Cancelled', 'AbortError'))
+            await settle()
+            assert(input.value === synced && input.getAttribute('aria-invalid') === expectedValidity &&
+              input.validationMessage === expectedMessage, 'Cancelling replacement changed current validity')
+            if (!hostValidity) {
+              apply.click()
+              assert(applied.length === 1 && applied[0] === 'rgba(19, 52, 87, 0.15)', 'The original precise color could not be applied')
+              assert(preview.style.getPropertyValue('--oe-preview-color') === originalPreview, 'An exact synced display was reparsed')
+            }
+          } finally { mock.restore() }
+        })
+      }
+    }
+  }
+
   test('a superseded valid draft does not clear unrelated host validity', async () => {
     const mock = mockEyeDropper()
     try {
