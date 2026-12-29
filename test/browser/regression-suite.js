@@ -466,6 +466,17 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied.length === 1 && applied[0] === 'rgb(0, 255, 0)', 'Ignored the restored field value')
   })
 
+  test('the format button exposes its current visible format in its accessible name', () => {
+    const picker = mount()
+    const button = control(picker, '.oe-color-format')
+    for (const [index, format] of ['HEX', 'RGB', 'HSL', 'HEX'].entries()) {
+      assert(button.textContent === format, 'Unexpected visible format')
+      assert(button.getAttribute('aria-label')?.startsWith(format + ', '), 'The accessible name did not announce ' + format)
+      assert(button.getAttribute('aria-label')?.includes('change color format'), 'Missing activation purpose')
+      if (index < 3) button.click()
+    }
+  })
+
   test('a nested format switch only announces the surviving format once', () => {
     const formats = []
     const picker = mount({
@@ -476,6 +487,7 @@ export async function runColorPickerRegressions(ColorPicker) {
     const button = control(picker, '.oe-color-format')
     button.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
     assert(button.textContent === 'HSL', 'Nested switch did not finish')
+    assert(button.getAttribute('aria-label')?.startsWith('HSL, '), 'Nested switch exposed stale format')
     assert(formats.join() === 'HSL', 'Announced stale or duplicate format: ' + formats)
   })
 

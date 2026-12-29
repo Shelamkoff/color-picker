@@ -242,7 +242,7 @@ export class ColorPicker {
     this.#previewEl = ce('div', 'oe-color-preview')
 
     this.#formatBtn = ce('button', 'oe-color-format', { type: 'button' })
-    this.#formatBtn.setAttribute('aria-label', 'Change color format')
+    this.#formatBtn.setAttribute('aria-label', `${this.#colorFormat}, change color format`)
     this.#formatBtn.textContent = this.#colorFormat
     this.#formatBtn.addEventListener('click', (e) => {
       if (e.defaultPrevented) return
@@ -381,7 +381,10 @@ export class ColorPicker {
       this.#colorInput.removeAttribute('aria-invalid')
     }
     this.#syncedInput = this.#colorInput.value
-    if (this.#formatBtn.textContent !== this.#colorFormat) this.#formatBtn.textContent = this.#colorFormat
+    if (this.#formatBtn.textContent !== this.#colorFormat) {
+      this.#formatBtn.textContent = this.#colorFormat
+      this.#formatBtn.setAttribute('aria-label', `${this.#colorFormat}, change color format`)
+    }
   }
 
   #toCss() {
