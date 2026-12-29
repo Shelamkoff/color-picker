@@ -576,7 +576,7 @@ export class ColorPicker {
     const ownerDocument = target.ownerDocument
     const view = ownerDocument.defaultView
     const pointerId = e.pointerId
-    const trackMouseButtons = e.pointerType === 'mouse' && (e.buttons & 1) !== 0
+    const trackPrimaryButton = (e.pointerType === 'mouse' || e.pointerType === 'pen') && (e.buttons & 1) !== 0
     let captured = false
     let active = true
     const update = (/** @type {PointerEvent} */ event) => {
@@ -588,8 +588,9 @@ export class ColorPicker {
     }
     const onMove = (/** @type {PointerEvent} */ ev) => {
       if (!active || ev.pointerId !== pointerId) return
-      // Without capture the mouse can be released outside this document.
-      if (trackMouseButtons && (ev.buttons & 1) === 0) return stop()
+      // A mouse button or pen tip can be released outside the document or
+      // while another button stays held. Do not treat subsequent hover as drag.
+      if (trackPrimaryButton && (ev.buttons & 1) === 0) return stop()
       ev.preventDefault()
       update(ev)
     }

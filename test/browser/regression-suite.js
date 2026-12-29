@@ -303,15 +303,17 @@ export async function runColorPickerRegressions(ColorPicker) {
     }
   })
 
-  test('a synthetic mouse stream without button masks can still drive the slider', () => {
-    let changes = 0
-    const picker = mount({ onChange: () => changes++ })
-    const hue = control(picker, '.oe-color-hue')
-    pointer(hue, 'pointerdown', { buttons: 0 })
-    pointer(hue, 'pointermove', { buttons: 0, clientX: hue.getBoundingClientRect().left })
-    pointer(hue, 'pointerup', { buttons: 0 })
-    assert(changes === 2, 'The unreported button mask suppressed movement')
-  })
+  for (const pointerType of ['mouse', 'pen']) {
+    test(`a synthetic ${pointerType} stream without button masks can still drive the slider`, () => {
+      let changes = 0
+      const picker = mount({ onChange: () => changes++ })
+      const hue = control(picker, '.oe-color-hue')
+      pointer(hue, 'pointerdown', { pointerType, buttons: 0 })
+      pointer(hue, 'pointermove', { pointerType, buttons: 0, clientX: hue.getBoundingClientRect().left })
+      pointer(hue, 'pointerup', { pointerType, buttons: 0 })
+      assert(changes === 2, 'The unreported button mask suppressed movement')
+    })
+  }
 
   for (const remaining of [2, 4]) {
     test(`releasing the primary mouse button ends a drag with buttons=${remaining}`, () => {
@@ -324,6 +326,34 @@ export async function runColorPickerRegressions(ColorPicker) {
       pointer(hue, 'pointermove', { buttons: remaining, button: 0 })
       pointer(hue, 'pointermove', { buttons: remaining, button: -1 })
       assert(changes === 2, 'A secondary button kept the drag alive')
+    })
+  }
+
+  for (const remaining of [0, 2]) {
+    test(`releasing the pen tip ends a drag with buttons=${remaining}`, () => {
+      const changes = []
+      const picker = mount({ onChange: color => changes.push(color) })
+      const hue = control(picker, '.oe-color-hue')
+      // Model a standards-shaped pen stream without actual hardware capture.
+      hue.setPointerCapture = () => {}
+      hue.hasPointerCapture = () => false
+      const pen = { pointerType: 'pen' }
+      const listeners = trackDragListeners()
+      try {
+        pointer(hue, 'pointerdown', { ...pen, buttons: 1 })
+        pointer(hue, 'pointermove', { ...pen, buttons: 3, button: -1 })
+        assert(changes.length === 2, 'The pen barrel button interrupted tip contact')
+        pointer(hue, 'pointermove', { ...pen, buttons: remaining, button: 0 })
+        pointer(hue, 'pointermove', { ...pen, buttons: remaining, button: -1 })
+        assert(changes.length === 2, 'Pen hover after tip release changed the color')
+        assert(listeners.count() === 0, 'Tip release retained drag listeners')
+        pointer(hue, 'pointerdown', { ...pen, pointerId: 12, buttons: 1 })
+        pointer(hue, 'pointerup', { ...pen, pointerId: 12, buttons: 0 })
+        assert(changes.length === 3, 'Retired pen drag blocked the next contact')
+      } finally {
+        picker.destroy()
+        listeners.restore()
+      }
     })
   }
 
