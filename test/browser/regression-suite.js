@@ -299,6 +299,16 @@ export async function runColorPickerRegressions(ColorPicker) {
     }
   })
 
+  test('a synthetic mouse stream without button masks can still drive the slider', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    pointer(hue, 'pointerdown', { buttons: 0 })
+    pointer(hue, 'pointermove', { buttons: 0, clientX: hue.getBoundingClientRect().left })
+    pointer(hue, 'pointerup', { buttons: 0 })
+    assert(changes === 2, 'The unreported button mask suppressed movement')
+  })
+
   for (const remaining of [2, 4]) {
     test(`releasing the primary mouse button ends a drag with buttons=${remaining}`, () => {
       let changes = 0
