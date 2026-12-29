@@ -171,6 +171,25 @@
 }
 
 @media (forced-colors: active) {
+  /* These gradients and the swatch display actual color data. Keep their
+     values visible while the surrounding controls follow the system palette. */
+  .oe-color-sv,
+  .oe-color-hue,
+  .oe-color-alpha,
+  .oe-color-preview {
+    forced-color-adjust: none;
+  }
+
+  .oe-color-sv:focus-visible,
+  .oe-color-hue:focus-visible,
+  .oe-color-alpha:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .oe-color-preview {
+    border-color: CanvasText;
+  }
+
   .oe-color-hex:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;

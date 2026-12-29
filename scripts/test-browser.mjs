@@ -164,6 +164,112 @@ try {
   console.log(`${engineName}: trusted pointer input, keyboard, color precision, validation, demo visibility and mobile layout PASS`)
   await page.close()
 
+  // Color surfaces represent data, not chrome. Emulate the browser's forced
+  // palette and compare actual rendered pixels with the ordinary color mode.
+  for (const scheme of ['light', 'dark']) {
+    const colorPage = await browser.newPage({ colorScheme: scheme, forcedColors: 'active' })
+    const colorErrors = []
+    colorPage.on('pageerror', error => colorErrors.push(error.message))
+    try {
+      await colorPage.goto(`${origin}/demo.html`)
+      await colorPage.waitForFunction(() => document.body.dataset.status === 'pass')
+      const supportsForcedColors = await colorPage.evaluate(() => matchMedia('(forced-colors: active)').matches)
+      if (!supportsForcedColors && engineName !== 'chromium') {
+        console.log(`${engineName}: forced-colors emulation unavailable; no ${scheme} palette result`)
+        continue
+      }
+      assert.equal(supportsForcedColors, true, 'Expected forced-colors emulation')
+      const colorInput = colorPage.getByRole('textbox', { name: 'Color value' })
+      const paint = async (name, x, y) => {
+        const png = await colorPage.locator('.oe-color-' + name).screenshot()
+        return colorPage.evaluate(async ({ image, x, y }) => {
+          const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + image)).blob())
+          const canvas = document.createElement('canvas')
+          canvas.width = bitmap.width; canvas.height = bitmap.height
+          const ctx = canvas.getContext('2d')
+          ctx.drawImage(bitmap, 0, 0)
+          bitmap.close()
+          return Array.from(ctx.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * y), 1, 1).data)
+        }, { image: png.toString('base64'), x, y })
+      }
+      const dominant = (pixel, channel, label) => {
+        assert.ok(pixel[channel] > 100 && pixel[channel] - Math.max(...pixel.slice(0, 3).filter((_, index) => index !== channel)) > 60,
+          `${scheme}: ${label} lost its color (${pixel})`)
+      }
+      const colors = async value => {
+        await colorInput.fill(value)
+        return {
+          sv: await paint('sv', .75, .25), hue: await paint('hue', 1 / 3, .5),
+          alpha: await paint('alpha', .85, .5), preview: await paint('preview', .5, .5),
+        }
+      }
+      await colorPage.emulateMedia({ forcedColors: 'none' })
+      const normalRed = await colors('#ff0000')
+      const normalGreen = await colors('#00ff00')
+      await colorPage.emulateMedia({ forcedColors: 'active' })
+      const forcedRed = await colors('#ff0000')
+      const forcedGreen = await colors('#00ff00')
+      assert.deepEqual(normalRed.preview, [255, 0, 0, 255], 'ordinary red preview')
+      assert.deepEqual(normalGreen.preview, [0, 255, 0, 255], 'ordinary green preview')
+      assert.deepEqual(forcedRed.preview, normalRed.preview, `${scheme}: forced red preview`)
+      assert.deepEqual(forcedGreen.preview, normalGreen.preview, `${scheme}: forced green preview`)
+      for (const [result, channel] of [[normalRed, 0], [normalGreen, 1], [forcedRed, 0], [forcedGreen, 1]]) {
+        dominant(result.sv, channel, 'saturation/value field')
+        dominant(result.hue, 1, 'hue gradient')
+        dominant(result.alpha, channel, 'opacity gradient')
+      }
+      const translucent = await colors('#00ff0080')
+      dominant(translucent.preview, 1, 'translucent preview')
+      assert.notDeepEqual(translucent.preview, forcedGreen.preview, 'translucent preview must differ from opaque color')
+      const graphics = await colorPage.evaluate(() => ['sv', 'hue', 'alpha', 'preview'].map(name => {
+        const style = getComputedStyle(document.querySelector('.oe-color-' + name))
+        return { image: style.backgroundImage, adjust: style.forcedColorAdjust }
+      }))
+      assert.ok(graphics.every(value => value.image.includes('linear-gradient') && value.adjust === 'none'), 'Color data surfaces must retain their gradients')
+      const chrome = await colorPage.evaluate(() => ['dropdown', 'hex', 'format', 'btn--apply'].map(name =>
+        getComputedStyle(document.querySelector('.oe-color-' + name)).forcedColorAdjust))
+      assert.deepEqual(chrome, ['auto', 'auto', 'auto', 'auto'], 'Normal UI must still follow the forced palette')
+      const systemColors = await colorPage.evaluate(() => {
+        const probe = document.createElement('span')
+        probe.style.cssText = 'forced-color-adjust:none;color:Highlight;border-color:CanvasText'
+        document.body.append(probe)
+        const style = getComputedStyle(probe)
+        const result = { highlight: style.color, text: style.borderTopColor }
+        probe.remove()
+        return result
+      })
+      assert.equal(await colorPage.locator('.oe-color-preview').evaluate(el => getComputedStyle(el).borderTopColor), systemColors.text)
+      await colorInput.press('Shift+Tab') // format
+      for (const name of ['Opacity', 'Hue', 'Saturation and brightness']) {
+        await colorPage.keyboard.press('Shift+Tab')
+        const slider = colorPage.getByRole('slider', { name, exact: true })
+        const focus = await slider.evaluate(el => {
+          const style = getComputedStyle(el)
+          return { focused: el.matches(':focus-visible'), color: style.outlineColor, width: style.outlineWidth, style: style.outlineStyle }
+        })
+        assert.deepEqual(focus, { focused: true, color: systemColors.highlight, width: '2px', style: 'solid' }, `${scheme}: ${name} focus`)
+        if (name === 'Hue') {
+          await colorPage.keyboard.press('Home')
+          assert.equal(await colorInput.inputValue(), '#ff000080', 'Keyboard hue change must update the visible color')
+          assert.equal(await colorPage.locator('#value').textContent(), 'rgba(255, 0, 0, 0.5)', 'Keyboard hue change must notify the host')
+        }
+      }
+      await colorInput.fill('not a color')
+      assert.equal(await colorInput.getAttribute('aria-invalid'), 'true')
+      await colorInput.press('Enter')
+      assert.equal(await colorPage.locator('#value').textContent(), 'rgba(255, 0, 0, 0.5)', 'Invalid text must not replace the color')
+      await colorInput.press('Tab')
+      const invalid = await colorInput.evaluate(el => getComputedStyle(el).outline)
+      await colorPage.keyboard.press('Shift+Tab')
+      const focused = await colorInput.evaluate(el => ({ visible: el.matches(':focus-visible'), outline: getComputedStyle(el).outline }))
+      assert.equal(focused.visible, true)
+      assert.notEqual(focused.outline, invalid, 'Invalid text must retain a visible keyboard focus indication')
+      assert.equal(await colorInput.getAttribute('aria-invalid'), 'true')
+      assert.deepEqual(colorErrors, [], 'Forced-colors demo emitted an unexpected page error')
+      console.log(`${engineName}: ${scheme} forced-colors color data pixels, native keyboard and chrome palette PASS`)
+    } finally { await colorPage.close() }
+  }
+
   const frameResult = await (async () => {
     const page = await browser.newPage()
     const errors = []
