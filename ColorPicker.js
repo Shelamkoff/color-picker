@@ -69,6 +69,7 @@ export class ColorPicker {
   #colorFormat = 'HEX'
   #destroyed = false
   #isOpen = false
+  #isComposing = false
   #syncedInput = ''
   #alphaGradientColor = ''
   /** @type {(() => void) | null} */
@@ -144,6 +145,7 @@ export class ColorPicker {
     const resolvedAlpha = alpha === undefined ? parsed.a : alpha
     if (!Number.isFinite(resolvedAlpha)) throw new RangeError('Color alpha must be a finite number')
     if (!this.#stopInteractions()) return
+    this.#isComposing = false
     this.#hue = parsed.h
     this.#sat = parsed.s
     this.#val = parsed.v
@@ -155,6 +157,7 @@ export class ColorPicker {
 
   close() {
     this.#isOpen = false
+    this.#isComposing = false
     if (!this.#stopInteractions()) return
     this.#el.style.display = 'none'
   }
@@ -163,6 +166,7 @@ export class ColorPicker {
     if (this.#destroyed) return
     this.#destroyed = true
     this.#isOpen = false
+    this.#isComposing = false
     this.#stopInteractions()
     this.#listenerController.abort()
     this.#options = {}
@@ -266,6 +270,12 @@ export class ColorPicker {
     this.#colorInput.className = 'oe-color-hex'
     this.#colorInput.spellcheck = false
     this.#colorInput.setAttribute('aria-label', 'Color value')
+    this.#colorInput.addEventListener('compositionstart', () => {
+      if (this.#isOpen) this.#isComposing = true
+    }, { signal: this.#listenerController.signal })
+    const endComposition = () => { this.#isComposing = false }
+    this.#colorInput.addEventListener('compositionend', endComposition, { signal: this.#listenerController.signal })
+    this.#colorInput.addEventListener('blur', endComposition, { signal: this.#listenerController.signal })
     this.#colorInput.addEventListener('keydown', (e) => {
       if (!this.#canHandleKey(e)) return
       // Tab belongs to native focus navigation and the embedding host.
@@ -485,8 +495,10 @@ export class ColorPicker {
   /** @param {KeyboardEvent} e */
   #canHandleKey(e) {
     // Shift changes the step. Other modifiers belong to the browser or host.
-    // IMEs can report the commit key after isComposing has already cleared.
-    return this.#isOpen && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229
+    // Respect the input's composition lifecycle as well as each event's
+    // flags; IMEs can report the commit key after isComposing has cleared.
+    const inputComposing = this.#isComposing && e.target === this.#colorInput
+    return this.#isOpen && !inputComposing && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229
       && !e.altKey && !e.ctrlKey && !e.metaKey
   }
 

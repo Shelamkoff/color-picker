@@ -288,6 +288,28 @@ try {
       assert.deepEqual(await fixture.evaluate(state => ({
         keys: state.keys, applied: state.applied, closed: state.picker.element.style.display === 'none',
       })), { keys: [], applied: ['rgb(18, 52, 86)'], closed: true })
+      const composition = await fixture.evaluate(state => {
+        const view = state.doc.defaultView
+        state.picker.open('#123456')
+        state.input.focus()
+        state.applied.length = 0
+        state.keys.length = 0
+        state.input.dispatchEvent(new view.CompositionEvent('compositionstart', { bubbles: true }))
+        const press = key => {
+          const event = new view.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing: false })
+          state.input.dispatchEvent(event)
+          return event.defaultPrevented
+        }
+        const composing = [press('Enter'), press('Escape')]
+        const during = { applied: state.applied.slice(), open: state.picker.element.style.display !== 'none', keys: state.keys.slice() }
+        state.input.dispatchEvent(new view.CompositionEvent('compositionend', { bubbles: true }))
+        const normal = [press('Enter'), press('Escape')]
+        return { composing, during, normal, applied: state.applied, closed: state.picker.element.style.display === 'none' }
+      })
+      assert.deepEqual(composition, {
+        composing: [false, false], during: { applied: [], open: true, keys: [['Enter', false], ['Escape', false]] },
+        normal: [true, true], applied: ['rgb(18, 52, 86)'], closed: true,
+      }, 'Frame-owned synthetic composition lifecycle must protect and restore ordinary keys')
       assert.deepEqual(focusErrors, [], 'frame-owned focus fixture emitted a page error')
       console.log(`${engineName}: frame-owned input Tab works with native and host-managed focus in both directions PASS`)
     } finally {

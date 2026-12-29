@@ -729,6 +729,69 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied === 0, 'IME composition confirmation applied the color')
   })
 
+  test('an active composition session shields Enter and Escape even without key event flags', () => {
+    const applied = []
+    const picker = mount({ onApply: color => applied.push(color) })
+    const input = control(picker, '.oe-color-hex')
+    const keys = []
+    const onKey = event => keys.push(event.key)
+    document.body.addEventListener('keydown', onKey)
+    try {
+      input.focus()
+      input.dispatchEvent(new window.CompositionEvent('compositionstart', { bubbles: true }))
+      for (const key of ['Enter', 'Escape', 'Tab']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing: false })
+        input.dispatchEvent(event)
+        assert(!event.defaultPrevented, `Composition consumed ${key}`)
+      }
+      assert(applied.length === 0 && picker.element.style.display !== 'none', 'Composition applied or closed the picker')
+      assert(keys.join() === 'Enter,Escape,Tab', 'Composition intercepted host keys')
+      input.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }))
+      press(input, 'Enter', { ctrlKey: true })
+      assert(applied.length === 0, 'Composition end changed host shortcut handling')
+      press(input, 'Enter')
+      assert(applied.join() === 'rgb(255, 0, 0)', 'Enter did not recover after compositionend')
+      press(input, 'Escape')
+      assert(picker.element.style.display === 'none', 'Escape did not recover after compositionend')
+    } finally { document.body.removeEventListener('keydown', onKey) }
+  })
+
+  for (const interruption of ['blur', 'reopen', 'close/reopen']) {
+    test(`a ${interruption} retires an abandoned composition session`, () => {
+      const applied = []
+      const picker = mount({ onApply: color => applied.push(color) })
+      const input = control(picker, '.oe-color-hex')
+      const other = document.createElement('button')
+      document.body.append(other)
+      try {
+        input.focus()
+        input.dispatchEvent(new window.CompositionEvent('compositionstart', { bubbles: true }))
+        if (interruption === 'blur') { other.focus(); input.focus() }
+        else {
+          if (interruption === 'close/reopen') picker.close()
+          picker.open('#123456')
+          input.focus()
+        }
+        press(input, 'Enter')
+        assert(applied.join() === (interruption === 'blur' ? 'rgb(255, 0, 0)' : 'rgb(18, 52, 86)'), 'Abandoned composition blocked the new value')
+      } finally { other.remove() }
+    })
+  }
+
+  test('invalid open preserves an active composition session and the current value', () => {
+    const applied = []
+    const picker = mount({ onApply: color => applied.push(color) })
+    const input = control(picker, '.oe-color-hex')
+    input.focus()
+    input.dispatchEvent(new window.CompositionEvent('compositionstart', { bubbles: true }))
+    try { picker.open('invalid') } catch { /* expected invalid color */ }
+    press(input, 'Enter')
+    assert(applied.length === 0, 'Rejected open reset composition state')
+    input.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }))
+    press(input, 'Enter')
+    assert(applied.join() === 'rgb(255, 0, 0)', 'Rejected open changed the current color')
+  })
+
   test('IME keys with keyCode 229 cannot apply or close the picker', () => {
     let applied = 0
     const picker = mount({ onApply: () => applied++ })
