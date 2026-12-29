@@ -395,6 +395,76 @@ try {
     } finally { await colorPage.close() }
   }
 
+  // CSS color syntax is LTR even when the surrounding host is RTL. The
+  // selected character's actual painted pixels reveal the native text order.
+  const bidiPage = await browser.newPage({ viewport: { width: 700, height: 500 } })
+  const bidiUrl = `${origin}/__color_picker_bidi__`
+  await bidiPage.route(bidiUrl, route => route.fulfill({ contentType: 'text/html', body:
+    '<!doctype html><link rel="stylesheet" href="/colorPicker.css"><style>#host>.oe-color-dropdown{position:static;transform:none;width:420px}.oe-color-hex::selection{background:#ff00ff;color:#000}</style><main id="host" dir="rtl" style="--oe-input-bg:#fff;--oe-text-1:#222;--oe-input-bg-focus:#eee"></main>' }))
+  const bidiErrors = []
+  bidiPage.on('pageerror', error => bidiErrors.push(error.message))
+  try {
+    await bidiPage.goto(bidiUrl)
+    await bidiPage.evaluate(async () => {
+      const { ColorPicker } = await import('/index.js')
+      const applied = []
+      const picker = new ColorPicker({ onApply: color => applied.push(color) })
+      document.querySelector('#host').append(picker.element)
+      picker.open('#abcdef')
+      window.bidiFixture = { picker, applied }
+    })
+    const valueInput = bidiPage.getByRole('textbox', { name: 'Color value' })
+    const selectedX = async index => {
+      await valueInput.evaluate((el, index) => { el.focus(); el.setSelectionRange(index, index + 1) }, index)
+      const png = await valueInput.screenshot()
+      return bidiPage.evaluate(async image => {
+        const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + image)).blob())
+        const canvas = document.createElement('canvas')
+        canvas.width = bitmap.width; canvas.height = bitmap.height
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(bitmap, 0, 0)
+        bitmap.close()
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+        let left = Infinity
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 255) left = Math.min(left, (i / 4) % canvas.width)
+        }
+        return Number.isFinite(left) ? left : null
+      }, png.toString('base64'))
+    }
+    for (const direction of ['rtl', 'ltr', 'rtl']) {
+      await bidiPage.locator('#host').evaluate((el, direction) => el.dir = direction, direction)
+      for (const value of ['#abcdef', '#ffffff', '#123456', '#12ab34cd', 'rgb(12, 34, 56)', 'hsl(100, 40%, 50%)']) {
+        await valueInput.fill(value)
+        assert.equal(await valueInput.inputValue(), value)
+        assert.equal(await valueInput.getAttribute('aria-invalid'), null)
+        if (engineName === 'chromium') {
+          const first = await selectedX(0), last = await selectedX(value.length - 1)
+          assert.ok(first !== null && last !== null && first < last, `${direction}: ${value} did not paint in syntax order (${first}, ${last})`)
+        }
+        assert.equal(await valueInput.evaluate(el => getComputedStyle(el).direction), 'ltr')
+      }
+      const geometry = await bidiPage.evaluate(() => {
+        const preview = document.querySelector('.oe-color-preview')
+        const apply = document.querySelector('.oe-color-btn--apply')
+        const format = document.querySelector('.oe-color-format')
+        const input = document.querySelector('.oe-color-hex')
+        return { mirrored: preview.getBoundingClientRect().x > apply.getBoundingClientRect().x,
+          formatDirection: getComputedStyle(format).direction, inputColor: getComputedStyle(input).color }
+      })
+      assert.deepEqual(geometry, { mirrored: direction === 'rtl', formatDirection: direction, inputColor: 'rgb(34, 34, 34)' })
+      await valueInput.press('Shift+Tab')
+      assert.equal(await bidiPage.getByRole('button', { name: /change color format/ }).evaluate(el => el === document.activeElement), true)
+      await bidiPage.keyboard.press('Tab')
+      assert.equal(await valueInput.evaluate(el => el === document.activeElement), true)
+    }
+    await valueInput.fill('#abcdef')
+    await valueInput.press('Enter')
+    assert.deepEqual(await bidiPage.evaluate(() => window.bidiFixture.applied), ['rgb(171, 205, 239)'])
+    assert.deepEqual(bidiErrors, [])
+    console.log(`${engineName}: LTR color syntax and host RTL layout, theme and keyboard PASS`)
+  } finally { await bidiPage.close() }
+
   const frameResult = await (async () => {
     const page = await browser.newPage()
     const errors = []

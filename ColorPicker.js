@@ -273,6 +273,8 @@ export class ColorPicker {
     this.#colorInput = /** @type {HTMLInputElement} */ (document.createElement('input'))
     this.#colorInput.type = 'text'
     this.#colorInput.className = 'oe-color-hex'
+    // CSS color syntax stays LTR in an otherwise RTL host.
+    this.#colorInput.dir = 'ltr'
     this.#colorInput.spellcheck = false
     this.#colorInput.setAttribute('aria-label', 'Color value')
     this.#colorInput.addEventListener('compositionstart', () => {
