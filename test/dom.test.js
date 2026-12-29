@@ -105,3 +105,20 @@ test('own option methods retain their original settings snapshot', async t => {
   picker.element.querySelector('.oe-color-btn--apply').click()
   assert.deepEqual(calls, [['preview', 'rgb(255, 0, 0)']])
 })
+
+test('the picker opens named colors without Object.hasOwn', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  t.after(() => window.happyDOM.close())
+  const hasOwn = Object.hasOwn
+  let picker
+  try {
+    Object.hasOwn = undefined
+    picker = new ColorPicker({ ownerDocument: window.document })
+    picker.open('rebeccapurple')
+    assert.equal(picker.element.querySelector('input[type=text]').value, '#663399')
+  } finally {
+    Object.hasOwn = hasOwn
+    picker?.destroy()
+  }
+})

@@ -284,7 +284,7 @@ export function parseColorInput(str) {
     return { ...hexToHsv(hex.slice(0, 6)), a: hex.length === 8 ? parseInt(hex.slice(6), 16) / 255 : 1 }
   }
   if (str === 'transparent') return { h: 0, s: 0, v: 0, a: 0 }
-  if (Object.hasOwn(NAMED_COLORS, str)) return { ...hexToHsv(NAMED_COLORS[str]), a: 1 }
+  if (Object.prototype.hasOwnProperty.call(NAMED_COLORS, str)) return { ...hexToHsv(NAMED_COLORS[str]), a: 1 }
 
   const parsed = parseFunction(str)
   if (!parsed) return null

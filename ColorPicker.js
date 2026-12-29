@@ -99,10 +99,10 @@ export class ColorPicker {
     // class accessors and non-enumerable settings, so read those separately.
     const source = options
     options = { ...source }
-    if (!Object.hasOwn(options, 'ownerDocument')) options.ownerDocument = source.ownerDocument
-    if (!Object.hasOwn(options, 'showRemove')) options.showRemove = source.showRemove
+    if (!Object.prototype.hasOwnProperty.call(options, 'ownerDocument')) options.ownerDocument = source.ownerDocument
+    if (!Object.prototype.hasOwnProperty.call(options, 'showRemove')) options.showRemove = source.showRemove
     for (const callback of /** @type {const} */ (['onApply', 'onRemove', 'onChange', 'onFormatChange'])) {
-      if (!Object.hasOwn(options, callback)) {
+      if (!Object.prototype.hasOwnProperty.call(options, callback)) {
         const method = source[callback]
         // Prototype methods may use private fields on the settings instance.
         if (method !== undefined) {
