@@ -74,6 +74,7 @@ export class ColorPicker {
   /** @type {(() => void) | null} */
   #stopDrag = null
   #asyncVersion = 0
+  #formatVersion = 0
   /** @type {AbortController | null} */
   #eyeDropperController = null
   /** @type {AbortController} */
@@ -244,16 +245,20 @@ export class ColorPicker {
     this.#formatBtn.setAttribute('aria-label', 'Change color format')
     this.#formatBtn.textContent = this.#colorFormat
     this.#formatBtn.addEventListener('click', (e) => {
+      if (e.defaultPrevented) return
       e.preventDefault(); e.stopPropagation()
       const previous = this.#toCss()
       if (!this.#syncColorFromInput()) return
       const version = this.#asyncVersion
+      // A nested format switch can supersede this notification without
+      // cancelling the active EyeDropper or drag.
+      const formatVersion = ++this.#formatVersion
       const idx = COLOR_FORMATS.indexOf(this.#colorFormat)
       this.#colorFormat = COLOR_FORMATS[(idx + 1) % COLOR_FORMATS.length] ?? 'HEX'
       this.#updateUI()
       const color = this.#toCss()
       if (color !== previous) this.#options.onChange?.(color)
-      if (version === this.#asyncVersion) this.#notifyFormatChange()
+      if (version === this.#asyncVersion && formatVersion === this.#formatVersion) this.#notifyFormatChange()
     }, { signal: this.#listenerController.signal })
 
     this.#colorInput = /** @type {HTMLInputElement} */ (document.createElement('input'))
@@ -282,6 +287,7 @@ export class ColorPicker {
     // @ts-ignore — EyeDropper Web API
     if (typeof document.defaultView?.EyeDropper !== 'function') eyedropperBtn.style.display = 'none'
     eyedropperBtn.addEventListener('click', (e) => {
+      if (e.defaultPrevented) return
       e.preventDefault(); e.stopPropagation()
       void this.#pickFromScreen()
     }, { signal: this.#listenerController.signal })
@@ -291,6 +297,7 @@ export class ColorPicker {
     applyBtn.setAttribute('aria-label', 'Apply color')
     appendIcon(applyBtn, ICON_CHECK)
     applyBtn.addEventListener('click', (e) => {
+      if (e.defaultPrevented) return
       e.preventDefault(); e.stopPropagation()
       this.#applyFromInput()
     }, { signal: this.#listenerController.signal })
@@ -306,6 +313,7 @@ export class ColorPicker {
       removeBtn.setAttribute('aria-label', 'Remove color')
       appendIcon(removeBtn, ICON_REMOVE, '14')
       removeBtn.addEventListener('click', (e) => {
+        if (e.defaultPrevented) return
         e.preventDefault(); e.stopPropagation()
         if (!this.#isOpen || !this.#stopInteractions()) return
         this.#options.onRemove?.()

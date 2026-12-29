@@ -466,6 +466,40 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(applied.length === 1 && applied[0] === 'rgb(0, 255, 0)', 'Ignored the restored field value')
   })
 
+  test('a nested format switch only announces the surviving format once', () => {
+    const formats = []
+    const picker = mount({
+      onChange: () => control(picker, '.oe-color-format').click(),
+      onFormatChange: (_, format) => formats.push(format),
+    })
+    control(picker, '.oe-color-hex').value = '#00ff00'
+    const button = control(picker, '.oe-color-format')
+    button.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
+    assert(button.textContent === 'HSL', 'Nested switch did not finish')
+    assert(formats.join() === 'HSL', 'Announced stale or duplicate format: ' + formats)
+  })
+
+  test('cancelled action clicks leave the draft and active screen pick alone', () => {
+    const mock = mockEyeDropper()
+    try {
+      const actions = []
+      const picker = mount({
+        onApply: () => actions.push('apply'), onRemove: () => actions.push('remove'),
+        onFormatChange: () => actions.push('format'),
+      })
+      const input = control(picker, '.oe-color-hex')
+      input.value = 'lime'
+      control(picker, '.oe-color-btn--eyedropper').click()
+      picker.element.addEventListener('click', event => event.preventDefault(), true)
+      for (const selector of ['.oe-color-format', '.oe-color-btn--apply', '.oe-color-btn--remove', '.oe-color-btn--eyedropper']) {
+        control(picker, selector).click()
+      }
+      assert(actions.length === 0, 'Cancelled actions fired: ' + actions)
+      assert(input.value === 'lime', 'Cancelled click replaced the draft')
+      assert(mock.pending.length === 1 && !mock.pending[0].signal.aborted, 'Cancelled click replaced the screen pick')
+    } finally { mock.restore() }
+  })
+
   test('format switching reads the visible draft without applying a stale color', () => {
     const formats = []
     const picker = mount({ onFormatChange: value => formats.push(value) })
