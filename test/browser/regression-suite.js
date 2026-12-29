@@ -837,6 +837,40 @@ export async function runColorPickerRegressions(ColorPicker) {
     } finally { mock.restore() }
   })
 
+  for (const [selector, key, committedCss, committedHex] of [
+    ['.oe-color-hue', 'ArrowRight', 'rgb(255, 4, 0)', '#ff0400'],
+    ['.oe-color-sv', 'ArrowDown', 'rgb(252, 0, 0)', '#fc0000'],
+    ['.oe-color-alpha', 'ArrowLeft', 'rgba(255, 0, 0, 0.99)', '#ff0000fc'],
+  ]) {
+    for (const replacePick of [false, true]) {
+      test(`${selector} keyboard edit ${replacePick ? 'yields to a replacement screen pick' : 'commits after retiring a screen pick'}`, async () => {
+        const mock = mockEyeDropper()
+        try {
+          const applied = [], changed = []
+          const picker = mount({ onApply: color => applied.push(color), onChange: color => changed.push(color) })
+          const button = control(picker, '.oe-color-btn--eyedropper')
+          const input = control(picker, '.oe-color-hex')
+          button.click()
+          if (replacePick) {
+            mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+          }
+          press(control(picker, selector), key)
+          assert(mock.pending.length === (replacePick ? 2 : 1), 'Wrong screen-pick ownership')
+          assert(mock.pending[0].signal.aborted, 'The previous screen pick was not cancelled')
+          if (replacePick) assert(!mock.pending[1].signal.aborted, 'The newer screen pick was cancelled too')
+          const expected = replacePick ? 'rgb(255, 0, 0)' : committedCss
+          assert(input.value === (replacePick ? '#ff0000' : committedHex), 'The displayed draft changed incorrectly')
+          assert(JSON.stringify(changed) === JSON.stringify(replacePick ? [] : [expected]), 'Wrong committed change callback')
+
+          for (const request of mock.pending) request.reject(new DOMException('Cancelled', 'AbortError'))
+          await settle()
+          control(picker, '.oe-color-btn--apply').click()
+          assert(applied.length === 1 && applied[0] === expected, 'Apply returned a hidden keyboard edit: ' + applied.join())
+        } finally { mock.restore() }
+      })
+    }
+  }
+
   test('switching an untouched display format keeps a pending screen pick', async () => {
     const mock = mockEyeDropper()
     try {

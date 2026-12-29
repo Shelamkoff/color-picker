@@ -494,36 +494,36 @@ export class ColorPicker {
   #handleSvKeydown = (e) => {
     if (!this.#canHandleKey(e)) return
     const step = e.shiftKey ? 0.1 : 0.01
-    let handled = true
+    let sat = this.#sat, val = this.#val
     switch (e.key) {
-      case 'ArrowLeft': this.#sat = Math.max(0, this.#sat - step); break
-      case 'ArrowRight': this.#sat = Math.min(1, this.#sat + step); break
-      case 'ArrowDown': this.#val = Math.max(0, this.#val - step); break
-      case 'ArrowUp': this.#val = Math.min(1, this.#val + step); break
-      case 'Home': this.#sat = 0; break
-      case 'End': this.#sat = 1; break
-      default: handled = false
+      case 'ArrowLeft': sat = Math.max(0, sat - step); break
+      case 'ArrowRight': sat = Math.min(1, sat + step); break
+      case 'ArrowDown': val = Math.max(0, val - step); break
+      case 'ArrowUp': val = Math.min(1, val + step); break
+      case 'Home': sat = 0; break
+      case 'End': sat = 1; break
+      default: return
     }
-    if (handled) this.#commitKeyboardChange(e)
+    this.#commitKeyboardChange(e, () => { this.#sat = sat; this.#val = val })
   }
 
   /** @param {KeyboardEvent} e */
   #handleHueKeydown = (e) => {
     if (!this.#canHandleKey(e)) return
     const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 10 : 1
-    let handled = true
+    let hue = this.#hue
     switch (e.key) {
       case 'ArrowLeft':
       case 'ArrowDown':
-      case 'PageDown': this.#hue = (this.#hue - step + 360) % 360; break
+      case 'PageDown': hue = (hue - step + 360) % 360; break
       case 'ArrowRight':
       case 'ArrowUp':
-      case 'PageUp': this.#hue = (this.#hue + step) % 360; break
-      case 'Home': this.#hue = 0; break
-      case 'End': this.#hue = 359; break
-      default: handled = false
+      case 'PageUp': hue = (hue + step) % 360; break
+      case 'Home': hue = 0; break
+      case 'End': hue = 359; break
+      default: return
     }
-    if (handled) this.#commitKeyboardChange(e)
+    this.#commitKeyboardChange(e, () => { this.#hue = hue })
   }
 
   /** @param {KeyboardEvent} e */
@@ -533,26 +533,32 @@ export class ColorPicker {
     // rounding boundary after a step. Keep any finer input precision.
     const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 100 : 10
     const thousandths = this.#alpha * 1000
-    let handled = true
+    let alpha
     switch (e.key) {
       case 'ArrowLeft':
       case 'ArrowDown':
-      case 'PageDown': this.#alpha = Math.max(0, thousandths - step) / 1000; break
+      case 'PageDown': alpha = Math.max(0, thousandths - step) / 1000; break
       case 'ArrowRight':
       case 'ArrowUp':
-      case 'PageUp': this.#alpha = Math.min(1000, thousandths + step) / 1000; break
-      case 'Home': this.#alpha = 0; break
-      case 'End': this.#alpha = 1; break
-      default: handled = false
+      case 'PageUp': alpha = Math.min(1000, thousandths + step) / 1000; break
+      case 'Home': alpha = 0; break
+      case 'End': alpha = 1; break
+      default: return
     }
-    if (handled) this.#commitKeyboardChange(e)
+    this.#commitKeyboardChange(e, () => { this.#alpha = alpha })
   }
 
-  /** @param {KeyboardEvent} e */
-  #commitKeyboardChange(e) {
+  /**
+   * @param {KeyboardEvent} e
+   * @param {() => void} commit
+   */
+  #commitKeyboardChange(e, commit) {
     e.preventDefault()
     e.stopPropagation()
+    // Cancellation dispatch can synchronously hand ownership to another
+    // interaction. Keep the old edit out of the color model until it wins.
     if (!this.#stopInteractions()) return
+    commit()
     this.#updateUI()
     this.#options.onChange?.(this.#toCss())
   }
