@@ -1045,6 +1045,22 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  test('Apply leaves an active IME candidate intact until composition commits', async () => {
+    const changes = [], applies = []
+    const picker = mount({ onChange: value => changes.push(value), onApply: value => applies.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    const apply = control(picker, '.oe-color-btn--apply')
+    input.focus(); composition(input, 'compositionstart')
+    composingInput(input, 'blue', 'blue')
+    apply.click()
+    assert(applies.length === 0 && changes.length === 0, 'Apply submitted an unconfirmed IME candidate')
+    assert(input.value === 'blue', 'Apply overwrote the composing text')
+    composition(input, 'compositionend', 'blue'); await settle()
+    apply.click()
+    assert(changes.join() === 'rgb(0, 0, 255)' && applies.join() === 'rgb(0, 0, 255)',
+      'A completed composition must change and apply the final color once')
+  })
+
   test('format switching during active composition uses the committed color and retires the draft', async () => {
     const changes = [], formats = [], applies = []
     const picker = mount({ onChange: value => changes.push(value), onFormatChange: (value, format) => formats.push([value, format]), onApply: value => applies.push(value) })

@@ -476,7 +476,7 @@ export class ColorPicker {
   }
 
   #applyFromInput() {
-    if (!this.#syncColorFromInput(true)) return
+    if (this.#isComposing || !this.#syncColorFromInput(true)) return
     this.#updateUI()
     this.#options.onApply?.(this.#toCss())
   }
