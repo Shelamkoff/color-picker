@@ -64,6 +64,22 @@ export function rgbToHsv(r, g, b) {
     if (max === r) h = normalizeHue(60 * ((g - b) / d))
     else if (max === g) h = 120 + 60 * ((b - r) / d)
     else h = 240 + 60 * ((r - g) / d)
+
+    // Exact 8-bit RGB inputs have rational hue coordinates. Normalizing the
+    // channels to floats can move an exact half-degree below its rounding
+    // boundary. Recover those ties with integer arithmetic only when each
+    // channel is exactly on the byte lattice, not merely close to it.
+    const redByte = Math.round(r * 255)
+    const greenByte = Math.round(g * 255)
+    const blueByte = Math.round(b * 255)
+    if (r === redByte / 255 && g === greenByte / 255 && b === blueByte / 255) {
+      const chroma = Math.max(redByte, greenByte, blueByte) - Math.min(redByte, greenByte, blueByte)
+      const numerator = max === r ? 60 * (greenByte - blueByte)
+        : max === g ? 120 * chroma + 60 * (blueByte - redByte)
+          : 240 * chroma + 60 * (redByte - greenByte)
+      const hue = normalizeHue(numerator / chroma)
+      if (hue % 1 === 0.5) h = hue
+    }
   }
   return { h, s, v }
 }

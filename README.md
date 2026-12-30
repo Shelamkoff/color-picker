@@ -132,7 +132,7 @@ Validation retains the API's strict range checks: RGB channels must be in `0..25
 
 `parseRgbCss()` is a separate compatibility helper for both modern and comma-separated RGB(A), including percentages. It clamps channels and alpha; malformed or unsupported input returns `{ hex: '#ffffff', alpha: 1 }`. Use `parseColorInput()` when validation failures must be distinguishable from white. `hexToHsv()` accepts only six-digit hex, with an optional `#`, and throws for invalid input.
 
-`hsvToHsl()` and HSL formatting round hue, saturation, and lightness to integers; RGB/HSL formatting and callbacks round alpha to two decimal places. HEX formatting uses an 8-bit alpha channel. These formats can therefore be lossy. Switching the picker format and applying an untouched field preserves its internal color instead of reparsing the rounded display.
+`hsvToHsl()` and HSL formatting round hue, saturation, and lightness to integers (including exact half-degree hues derived from 8-bit RGB input); RGB/HSL formatting and callbacks round alpha to two decimal places. HEX formatting uses an 8-bit alpha channel. These formats can therefore be lossy. Switching the picker format and applying an untouched field preserves its internal color instead of reparsing the rounded display.
 
 ## Interaction and lifecycle
 

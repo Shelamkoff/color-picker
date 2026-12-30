@@ -364,6 +364,75 @@ test('RGB byte rounding preserves values meaningfully below and above half-byte 
   }
 })
 
+test('every exact byte-RGB half-degree hue rounds consistently in HSL', () => {
+  // Independent integer oracle: within one sector, a half-degree hue has
+  // an odd number of half-degrees and an integral middle channel.
+  let checked = 0
+  for (let chroma = 1; chroma <= 255; chroma++) {
+    for (let halfSteps = 1; halfSteps < 120; halfSteps += 2) {
+      if ((halfSteps * chroma) % 120 !== 0) continue
+      const angle = halfSteps / 2
+      for (let low = 0; low <= 255 - chroma; low++) {
+        const high = low + chroma
+        const middle = low + halfSteps * chroma / 120
+        for (const [r, g, b, expected] of [
+          [high, middle, low, angle],
+          [middle, high, low, 120 - angle],
+          [low, high, middle, 120 + angle],
+          [low, middle, high, 240 - angle],
+          [middle, low, high, 240 + angle],
+          [high, low, middle, 360 - angle],
+        ]) {
+          const { h, s, v } = rgbToHsv(r / 255, g / 255, b / 255)
+          assert.equal(h, expected, `RGB ${r},${g},${b}`)
+          assert.equal(hsvToHsl(h, s, v).h, Math.round(expected))
+          assert.deepEqual(hsvToRgb(h, s, v), { r, g, b })
+          checked++
+        }
+      }
+    }
+  }
+  assert.equal(checked, 250752)
+})
+
+test('byte-derived hue correction preserves other color fields and explicit adjacent hues', () => {
+  for (const [hex, rgb, expected] of [
+    ['#210a09', 'rgb(33 10 9)', 'hsl(3, 57%, 8%)'],
+    ['#21220a', 'rgb(33 34 10)', 'hsl(63, 55%, 9%)'],
+    ['#049c89', 'rgb(4 156 137)', 'hsl(173, 95%, 31%)'],
+    ['#1a2122', 'rgb(26 33 34)', 'hsl(188, 13%, 12%)'],
+    ['#222129', 'rgb(34 33 41)', 'hsl(248, 11%, 15%)'],
+    ['#453d42', 'rgb(69 61 66)', 'hsl(323, 6%, 25%)'],
+  ]) {
+    for (const color of [hex, rgb]) {
+      const { h, s, v, a } = parseColorInput(color)
+      assert.equal(formatColor(h, s, v, a, 'HSL'), expected)
+      assert.equal(formatColor(h, s, v, a, 'HEX'), hex)
+    }
+  }
+  // An explicitly provided hue below a tie must not be rounded upward
+  // by a blanket epsilon, including the immediately preceding float.
+  for (const [hue, expected] of [
+    [172.49999999999997, 172], [172.5, 173], [172.50000000000003, 173],
+    [2.4999999999999996, 2], [2.5, 3], [2.5000000000000004, 3],
+    [-2.500000001, 357], [-2.5, 358], [-2.499999999, 358],
+  ]) {
+    assert.equal(hsvToHsl(hue, .6, .5).h, expected)
+    const { h, s, v } = parseColorInput(`hsl(${hue} 60% 50%)`)
+    assert.equal(hsvToHsl(h, s, v).h, expected)
+  }
+  // A non-byte RGB input on either side keeps its original precision.
+  for (const [offset, expected] of [[-1e-9, 2], [1e-9, 3]]) {
+    const { h, s, v } = rgbToHsv(.8, .1 + .7 * (2.5 + offset) / 60, .1)
+    assert.equal(hsvToHsl(h, s, v).h, expected)
+  }
+  // Even a representable non-byte neighbor of a known byte tie is distinct.
+  for (const [offset, expected] of [[-Number.EPSILON / 2, 2], [Number.EPSILON / 2, 3]]) {
+    const { h, s, v } = rgbToHsv(33 / 255, 10 / 255 + offset, 9 / 255)
+    assert.equal(hsvToHsl(h, s, v).h, expected)
+  }
+})
+
 test('hue normalization preserves positive precision and canonicalizes zero', () => {
   assert.equal(parseColorInput('hsl(359.99999999999994 100% 50%)').h, 359.99999999999994)
   for (const hue of ['-0', '-5e-324', '360', '-360']) {

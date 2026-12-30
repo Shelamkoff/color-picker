@@ -133,6 +133,78 @@ try {
     console.log(`${engineName}: native CSS whitespace rejection and trusted input/apply (16 source/dist cases)`)
   } finally { await syntaxPage.close() }
 
+  // The keyboard format cycle must round a byte-derived exact half-degree
+  // just as an explicitly entered hue, without changing the saved RGB.
+  const huePage = await browser.newPage()
+  const hueUrl = `${origin}/__color_picker_hue_ties__`
+  await huePage.route(hueUrl, route => route.fulfill({ contentType: 'text/html', body:
+    '<!doctype html><link rel="stylesheet" href="/colorPicker.css"><style>#host>.oe-color-dropdown{position:static;transform:none;width:420px}</style><div id="host"></div>' }))
+  const hueErrors = []
+  huePage.on('pageerror', error => hueErrors.push(error.message))
+  try {
+    const fixtures = [
+      ['#210a09', [33, 10, 9], 3], ['#21220a', [33, 34, 10], 63],
+      ['#049c89', [4, 156, 137], 173], ['#1a2122', [26, 33, 34], 188],
+      ['#222129', [34, 33, 41], 248], ['#453d42', [69, 61, 66], 323],
+      ['#080100', [8, 1, 0], 8], ['#080001', [8, 0, 1], 353],
+    ]
+    for (const modulePath of ['/index.js', '/dist/index.js']) {
+      await huePage.goto(hueUrl)
+      await huePage.evaluate(async modulePath => {
+        const { ColorPicker } = await import(modulePath)
+        const changes = [], applies = [], formats = [], keys = []
+        const picker = new ColorPicker({
+          showRemove: false,
+          onChange: value => changes.push(value), onApply: value => applies.push(value),
+          onFormatChange: (value, format) => formats.push([value, format]),
+        })
+        document.querySelector('#host').append(picker.element)
+        picker.element.querySelector('.oe-color-format').addEventListener('keydown', event => keys.push(event.isTrusted))
+        window.hueFixture = { picker, changes, applies, formats, keys }
+      }, modulePath)
+      const input = huePage.getByRole('textbox', { name: 'Color value' })
+      const format = huePage.getByRole('button', { name: /change color format/ })
+      for (const [hex, channels, expected] of fixtures) {
+        const rgb = `rgb(${channels.join(', ')})`
+        for (const source of [hex, `rgb(${channels.join(' ')})`]) {
+          await huePage.evaluate(source => {
+            const { picker, changes, applies, formats, keys } = window.hueFixture
+            picker.open(source)
+            changes.length = applies.length = formats.length = keys.length = 0
+          }, source)
+          await format.focus()
+          await huePage.keyboard.press('Enter')
+          assert.equal(await input.inputValue(), rgb, source)
+          await huePage.keyboard.press('Enter')
+          const hsl = await input.inputValue()
+          assert.equal(Number(hsl.match(/^hsl\((\d+),/)[1]), expected, source)
+          await input.press('Enter')
+          await format.focus()
+          await huePage.keyboard.press('Enter')
+          assert.equal(await input.inputValue(), hex, source)
+          const events = await huePage.evaluate(() => {
+            const { changes, applies, formats, keys } = window.hueFixture
+            return { changes, applies, formats, keys }
+          })
+          assert.deepEqual(events, { changes: [], applies: [rgb],
+            formats: [[rgb, 'RGB'], [hsl, 'HSL'], [hex, 'HEX']], keys: [true, true, true] }, source)
+        }
+      }
+      for (const [hue, expected] of [[172.499999999, 172], [172.5, 173], [172.500000001, 173],
+        [-2.500000001, 357], [-2.5, 358], [-2.499999999, 358]]) {
+        await huePage.evaluate(hue => window.hueFixture.picker.open(`hsl(${hue} 60% 50%)`), hue)
+        await format.focus()
+        await huePage.keyboard.press('Enter')
+        await huePage.keyboard.press('Enter')
+        assert.equal(Number((await input.inputValue()).match(/^hsl\((\d+),/)[1]), expected)
+        await huePage.keyboard.press('Enter')
+      }
+      await huePage.evaluate(() => window.hueFixture.picker.destroy())
+    }
+    assert.deepEqual(hueErrors, [])
+    console.log(`${engineName}: native half-degree hue format cycle and preserved RGB (44 source/dist cases)`)
+  } finally { await huePage.close() }
+
   for (const file of ['lifecycle.html', 'regressions.html', 'color-oracle.html']) {
     const page = await browser.newPage()
     const errors = []
