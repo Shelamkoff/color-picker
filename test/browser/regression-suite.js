@@ -282,6 +282,73 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  for (const action of ['reopen', 'close', 'destroy']) {
+    test(`late capture acquired after ${action} is released with the retired drag`, () => {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      const hue = control(picker, '.oe-color-hue')
+      let captured = false, releases = 0
+      hue.setPointerCapture = () => {
+        if (action === 'reopen') picker.open('#123456')
+        else if (action === 'close') picker.close()
+        else picker.destroy()
+        captured = true
+      }
+      hue.hasPointerCapture = () => captured
+      hue.releasePointerCapture = () => { captured = false; releases++ }
+      const listeners = trackDragListeners()
+      try {
+        pointer(hue, 'pointerdown')
+        assert(!captured && releases === 1, 'Retired drag kept a late capture')
+        assert(listeners.count() === 0, 'Retired drag retained listeners')
+        pointer(hue, 'pointermove')
+        pointer(document.body, 'pointerup')
+        assert(changes.length === 0, 'Retired drag emitted a color')
+        if (action === 'reopen') assert(control(picker, '.oe-color-hex').value === '#123456', 'Reopen lost its color')
+        if (action === 'close') assert(picker.element.style.display === 'none', 'Close was overwritten')
+        if (action === 'destroy') assert(!picker.element.isConnected, 'Destroy was overwritten')
+      } finally { picker.destroy(); listeners.restore() }
+    })
+  }
+
+  for (const sameOwner of [true, false]) {
+    test(`late capture cleanup preserves the newer ${sameOwner ? 'same' : 'different'} target/pointer owner`, () => {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      const old = control(picker, '.oe-color-hue')
+      const next = sameOwner ? old : control(picker, '.oe-color-alpha')
+      const nextId = sameOwner ? 11 : 22
+      const captures = new Map()
+      for (const slider of new Set([old, next])) {
+        captures.set(slider, new Set())
+        slider.hasPointerCapture = id => captures.get(slider).has(id)
+        slider.releasePointerCapture = id => captures.get(slider).delete(id)
+        slider.setPointerCapture = id => captures.get(slider).add(id)
+      }
+      const nativeCapture = old.setPointerCapture
+      let reenter = true
+      old.setPointerCapture = id => {
+        if (reenter) {
+          reenter = false
+          picker.open('#123456')
+          pointer(next, 'pointerdown', { pointerId: nextId })
+        }
+        nativeCapture(id)
+      }
+      const listeners = trackDragListeners()
+      try {
+        pointer(old, 'pointerdown')
+        assert(old.hasPointerCapture(11) === sameOwner, 'Old late capture survived without current ownership')
+        assert(next.hasPointerCapture(nextId), 'Old cleanup released a newer drag capture')
+        assert(changes.length === 1, 'Retired drag published after the newer drag')
+        pointer(next, 'pointermove', { pointerId: nextId, clientX: 10 })
+        assert(changes.length === 2, 'New drag no longer owns movement')
+        pointer(next, 'pointerup', { pointerId: nextId, buttons: 0 })
+        assert(!next.hasPointerCapture(nextId) && listeners.count() === 0, 'New drag release left resources')
+      } finally { picker.destroy(); listeners.restore() }
+    })
+  }
+
   for (const selector of ['.oe-color-sv', '.oe-color-hue', '.oe-color-alpha']) {
     for (const capture of ['owned', 'fallback']) {
       test(`cancelled active movement preserves the selected color and drag ownership (${selector}, ${capture})`, () => {

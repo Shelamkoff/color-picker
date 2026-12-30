@@ -226,6 +226,98 @@ try {
     }
   }
 
+  // Controlled host instrumentation around the real native capture setter.
+  // The trusted press is real; the synchronous lifecycle callback is a fixture.
+  const capturePage = await browser.newPage({ viewport: { width: 800, height: 600 } })
+  const captureUrl = `${origin}/__color_picker_capture_reentry__`
+  await capturePage.route(captureUrl, route => route.fulfill({ contentType: 'text/html', body:
+    '<!doctype html><link rel="stylesheet" href="/colorPicker.css"><style>#host>.oe-color-dropdown{position:static;transform:none;width:420px}#outside{position:fixed;left:650px;top:200px;width:100px;height:60px}</style><div id="host"></div><button id="outside">Outside</button>' }))
+  const captureErrors = []
+  capturePage.on('pageerror', error => captureErrors.push(error.message))
+  try {
+    for (const path of ['/index.js', '/dist/index.js']) {
+      const cases = ['.oe-color-sv', '.oe-color-hue', '.oe-color-alpha'].flatMap(selector =>
+        ['reopen', 'close'].map(action => ({ selector, action, timing: 'before' })))
+      cases.push(...['none', 'reopen', 'close', 'destroy'].map(action => ({ selector: '.oe-color-hue', action, timing: 'after' })))
+      for (const scenario of cases) {
+        const { selector, action, timing } = scenario
+        const detail = `${path} ${selector} ${action} ${timing}`
+        await capturePage.goto(captureUrl)
+        await capturePage.evaluate(async ({ path, selector, action, timing }) => {
+          const { ColorPicker } = await import(path)
+          const changes = [], events = []
+          const picker = new ColorPicker({ onChange: value => changes.push(value) })
+          document.querySelector('#host').append(picker.element)
+          picker.open('#ff0000')
+          const slider = picker.element.querySelector(selector)
+          const capture = slider.setPointerCapture.bind(slider)
+          let pointerId
+          const retire = () => {
+            if (action === 'reopen') picker.open('#123456')
+            if (action === 'close') picker.close()
+            if (action === 'destroy') picker.destroy()
+          }
+          slider.setPointerCapture = id => {
+            pointerId = id
+            if (timing === 'before') retire()
+            capture(id)
+            if (timing === 'after') retire()
+          }
+          for (const type of ['pointermove', 'pointerup', 'gotpointercapture']) {
+            document.addEventListener(type, event => {
+              events.push({ type, trusted: event.isTrusted, slider: event.target === slider, outside: event.target.id === 'outside' })
+            }, true)
+          }
+          window.captureFixture = { picker, slider, changes, events, id: () => pointerId, restore() { slider.setPointerCapture = capture } }
+        }, { path, ...scenario })
+        const box = await capturePage.locator(selector).boundingBox()
+        const read = () => capturePage.evaluate(() => {
+          const { picker, slider, changes, events, id } = window.captureFixture
+          return { captured: slider.hasPointerCapture(id()), changes: [...changes], events: [...events],
+            connected: picker.element.isConnected, hidden: picker.element.style.display === 'none',
+            value: picker.element.querySelector('input').value, focused: document.activeElement === slider }
+        })
+        await capturePage.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await capturePage.mouse.down()
+        const down = await read()
+        assert.equal(down.captured, action === 'none', detail)
+        assert.equal(down.connected, action !== 'destroy', detail)
+        assert.equal(down.hidden, action === 'close', detail)
+        assert.equal(down.changes.length, action === 'none' ? 1 : 0, detail)
+        if (action === 'none' || action === 'reopen') assert.equal(down.focused, true, detail)
+        if (action === 'reopen') assert.equal(down.value, '#123456', detail)
+        await capturePage.mouse.move(700, 230)
+        const moved = await read()
+        assert.equal(moved.captured, action === 'none', detail)
+        assert.deepEqual(moved.events.at(-1), { type: 'pointermove', trusted: true,
+          slider: action === 'none', outside: action !== 'none' }, detail)
+        if (action !== 'none') assert.equal(moved.changes.length, 0, detail)
+        await capturePage.mouse.up()
+        const up = await read()
+        assert.equal(up.captured, false, detail)
+        assert.deepEqual(up.events.at(-1), { type: 'pointerup', trusted: true,
+          slider: action === 'none', outside: action !== 'none' }, detail)
+        if (action !== 'destroy') {
+          await capturePage.evaluate(() => {
+            const fixture = window.captureFixture
+            fixture.restore()
+            fixture.picker.open('#ff0000')
+            fixture.changes.length = 0
+          })
+          await capturePage.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+          await capturePage.mouse.down()
+          assert.equal((await read()).changes.length, 1, detail + ' new press')
+          await capturePage.mouse.move(box.x + box.width / 4, box.y + box.height / 4)
+          assert.equal((await read()).changes.length, 2, detail + ' new move')
+          await capturePage.mouse.up()
+        }
+        await capturePage.evaluate(() => window.captureFixture.picker.destroy())
+      }
+    }
+    assert.deepEqual(captureErrors, [])
+    console.log(`${engineName}: native capture setup with controlled lifecycle reentry (20 source/dist cases)`)
+  } finally { await capturePage.close() }
+
   // A host can consume an individual trusted move during a held drag. That
   // move must neither commit a color nor retire the gesture's real release.
   const dragPage = await browser.newPage({ viewport: { width: 800, height: 600 } })

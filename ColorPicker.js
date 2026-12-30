@@ -77,8 +77,8 @@ export class ColorPicker {
   #syncedInput = ''
   #invalidDraftMarked = false
   #alphaGradientColor = ''
-  /** @type {(() => void) | null} */
-  #stopDrag = null
+  /** @type {{target: HTMLElement, pointerId: number, stop: () => void} | null} */
+  #drag = null
   #asyncVersion = 0
   #formatVersion = 0
   /** @type {AbortController | null} */
@@ -190,7 +190,7 @@ export class ColorPicker {
   #stopInteractions() {
     if (!this.#cancelEyeDropper()) return false
     const version = this.#asyncVersion
-    this.#stopDrag?.()
+    this.#drag?.stop()
     return this.#asyncVersion === version
   }
 
@@ -696,7 +696,7 @@ export class ColorPicker {
    * @param {PointerEvent} e
    */
   #startDrag(handler, e) {
-    if (!this.#isOpen || this.#destroyed || this.#stopDrag) return
+    if (!this.#isOpen || this.#destroyed || this.#drag) return
     if (e.defaultPrevented || e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
@@ -732,6 +732,12 @@ export class ColorPicker {
     const onVisibilityChange = () => {
       if (ownerDocument.hidden) stop()
     }
+    const releaseCapture = () => {
+      try {
+        if (target.hasPointerCapture(pointerId)
+          && (this.#drag?.target !== target || this.#drag.pointerId !== pointerId)) target.releasePointerCapture(pointerId)
+      } catch { /* pointer capture may already have ended */ }
+    }
     const stop = () => {
       if (!active) return
       active = false
@@ -743,12 +749,11 @@ export class ColorPicker {
       ownerDocument.removeEventListener('lostpointercapture', onUp, true)
       ownerDocument.removeEventListener('visibilitychange', onVisibilityChange)
       view?.removeEventListener('blur', stop)
-      if (this.#stopDrag === stop) this.#stopDrag = null
-      try {
-        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
-      } catch { /* pointer capture may already have ended */ }
+      if (this.#drag === drag) this.#drag = null
+      releaseCapture()
     }
-    this.#stopDrag = stop
+    const drag = { target, pointerId, stop }
+    this.#drag = drag
     target.addEventListener('lostpointercapture', onUp)
     // Removing the slider during a drag can retarget pointer events to the document.
     ownerDocument.addEventListener('pointerup', onUp, true)
@@ -764,7 +769,11 @@ export class ColorPicker {
       target.setPointerCapture(pointerId)
       captured = target.hasPointerCapture(pointerId)
     } catch { /* fall back to the owner document */ }
-    if (!active) return
+    if (!active) {
+      // Capture setup can finish after a host has retired this drag.
+      releaseCapture()
+      return
+    }
     if (captured) target.addEventListener('pointermove', onMove)
     else ownerDocument.addEventListener('pointermove', onMove, true)
     update(e)
