@@ -36,6 +36,103 @@ try {
     headless: true,
   })
 
+  // A pasted non-CSS inner space must not silently commit a color that
+  // the browser rejects. Outer whitespace remains a documented convenience.
+  const syntaxPage = await browser.newPage()
+  const syntaxUrl = `${origin}/__color_picker_inner_whitespace__`
+  await syntaxPage.route(syntaxUrl, route => route.fulfill({ contentType: 'text/html', body:
+    '<!doctype html><link rel="stylesheet" href="/colorPicker.css"><style>#host>.oe-color-dropdown{position:static;transform:none;width:420px}</style><div id="host"></div>' }))
+  const syntaxErrors = []
+  syntaxPage.on('pageerror', error => syntaxErrors.push(error.message))
+  try {
+    const malformed = [
+      ['rgb(255,\u00a00,0)', 'rgb(255, 0, 0)', 'rgb(255, 0, 0)'],
+      ['rgb(255 0 0\u00a0/ .5)', 'rgb(255 0 0 / .5)', 'rgba(255, 0, 0, 0.5)'],
+      ['rgb(\u00a0255 0 0)', 'rgb( 255 0 0)', 'rgb(255, 0, 0)'],
+      ['rgba(255,0,0,\u2003.5)', 'rgba(255,0,0, .5)', 'rgba(255, 0, 0, 0.5)'],
+      ['hsl(120\u00a0,100%,50%)', 'hsl(120 ,100%,50%)', 'rgb(0, 255, 0)'],
+      ['hsl(120 100% 50% / \u202f50%)', 'hsl(120 100% 50% / 50%)', 'rgba(0, 255, 0, 0.5)'],
+      ['oklch(50% 0 0\u00a0)', 'oklch(50% 0 0 )', 'rgb(99, 99, 99)'],
+      ['oklch(50% 0 0 / \u20070.5)', 'oklch(50% 0 0 / 0.5)', 'rgba(99, 99, 99, 0.5)'],
+    ]
+    for (const modulePath of ['/index.js', '/dist/index.js']) {
+      await syntaxPage.goto(syntaxUrl)
+      await syntaxPage.evaluate(async modulePath => {
+        const { ColorPicker } = await import(modulePath)
+        const changes = [], applies = [], formats = [], inputs = []
+        const picker = new ColorPicker({
+          onChange: value => changes.push(value), onApply: value => applies.push(value),
+          onFormatChange: (value, format) => formats.push([value, format]),
+        })
+        document.querySelector('#host').append(picker.element)
+        const input = picker.element.querySelector('input')
+        input.addEventListener('input', event => inputs.push({ value: input.value, trusted: event.isTrusted }))
+        window.syntaxFixture = { picker, input, changes, applies, formats, inputs }
+      }, modulePath)
+      const input = syntaxPage.getByRole('textbox', { name: 'Color value' })
+      const apply = syntaxPage.getByRole('button', { name: 'Apply color' })
+      const format = syntaxPage.getByRole('button', { name: /change color format/ })
+      const type = async value => {
+        await input.focus()
+        await syntaxPage.keyboard.press('Control+A')
+        await syntaxPage.keyboard.insertText(value)
+      }
+      const read = () => syntaxPage.evaluate(() => {
+        const { picker, input, changes, applies, formats, inputs } = window.syntaxFixture
+        return { text: input.value, invalid: input.getAttribute('aria-invalid'),
+          preview: picker.element.querySelector('.oe-color-preview').style.getPropertyValue('--oe-preview-color'),
+          changes: [...changes], applies: [...applies], formats: [...formats], inputs: [...inputs] }
+      })
+      for (const [invalid, valid, normalized] of malformed) {
+        const native = await syntaxPage.evaluate(([invalid, valid]) => {
+          const context = document.createElement('canvas').getContext('2d')
+          const assign = value => {
+            context.fillStyle = '#ff00ff'
+            context.fillStyle = value
+            return context.fillStyle
+          }
+          return { rejects: !CSS.supports('color', invalid), untouched: assign(invalid) === '#ff00ff',
+            validSupported: CSS.supports('color', valid), validAssigned: assign(valid) !== '#ff00ff' }
+        }, [invalid, valid])
+        assert.equal(native.rejects, true, invalid)
+        assert.equal(native.untouched, true, invalid)
+        if (!valid.startsWith('oklch(') || native.validSupported) {
+          assert.equal(native.validSupported, true, valid)
+          assert.equal(native.validAssigned, true, valid)
+        }
+        await syntaxPage.evaluate(() => {
+          const { picker, changes, applies, formats, inputs } = window.syntaxFixture
+          picker.open('#123456')
+          changes.length = applies.length = formats.length = inputs.length = 0
+        })
+        const before = await read()
+        await type(invalid)
+        const rejected = { ...before, text: invalid, invalid: 'true', inputs: [{ value: invalid, trusted: true }] }
+        assert.deepEqual(await read(), rejected, modulePath + ' draft ' + JSON.stringify(invalid))
+        await input.press('Enter')
+        await apply.click()
+        await format.click()
+        const openRejected = await syntaxPage.evaluate(value => {
+          try { window.syntaxFixture.picker.open(value); return false }
+          catch (error) { return error instanceof TypeError }
+        }, invalid)
+        assert.equal(openRejected, true, invalid)
+        assert.deepEqual(await read(), rejected, modulePath + ' actions ' + JSON.stringify(invalid))
+        await type(valid)
+        assert.equal((await read()).invalid, null, valid)
+        await input.press('Enter')
+        const accepted = await read()
+        assert.deepEqual(accepted.changes, [normalized], valid)
+        assert.deepEqual(accepted.applies, [normalized], valid)
+        assert.deepEqual(accepted.formats, [], valid)
+        assert.deepEqual(accepted.inputs, [{ value: invalid, trusted: true }, { value: valid, trusted: true }], valid)
+      }
+      await syntaxPage.evaluate(() => window.syntaxFixture.picker.destroy())
+    }
+    assert.deepEqual(syntaxErrors, [])
+    console.log(`${engineName}: native CSS whitespace rejection and trusted input/apply (16 source/dist cases)`)
+  } finally { await syntaxPage.close() }
+
   for (const file of ['lifecycle.html', 'regressions.html', 'color-oracle.html']) {
     const page = await browser.newPage()
     const errors = []

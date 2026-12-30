@@ -713,6 +713,9 @@ export async function runColorPickerRegressions(ColorPicker) {
       'hsl(120, 100% 50%)', 'hsl(120 100%, 50% / .5)',
       'oklch(50%, .1, 30)', 'oklch(50% .1 / 30)', 'oklch(50% .1 30 // .5)',
       'red / .5', '#12345', 'blacK', 'oKlch(50% 0 0)',
+      'rgb(255,\u00a00,0)', 'rgb(255 0 0\u00a0/ .5)', 'rgb(\u00a0255 0 0)',
+      'rgba(255,0,0,\u2003.5)', 'hsl(120\u00a0,100%,50%)',
+      'hsl(120 100% 50% / \u202f50%)', 'oklch(50% 0 0\u00a0)', 'oklch(50% 0 0 / \u20070.5)',
     ]
     for (const value of invalid) {
       const input = enter(picker, value)

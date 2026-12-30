@@ -240,6 +240,41 @@ test('RGB helper shares extended syntax while retaining clamping and white fallb
   assert.deepEqual(parseRgbCss('rebeccapurple'), { hex: '#ffffff', alpha: 1 })
 })
 
+test('functional color syntax permits only CSS whitespace within parentheses', () => {
+  // Broad trimming of an entire pasted color is a documented convenience.
+  // Inside a function, CSS whitespace is TAB, LF, FF, CR or SPACE.
+  const spaces = [
+    '\v', '\u00a0', '\u1680', '\u2000', '\u2003', '\u2007', '\u200a',
+    '\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff',
+  ]
+  for (const space of spaces) {
+    for (const color of [
+      `rgb(255,${space}0,0)`, `rgba(255,0,0,${space}.5)`,
+      `rgb(${space}255 0 0)`, `rgb(255${space}0 0)`,
+      `rgb(255 0 0${space}/ .5)`, `rgb(255 0 0 / .5${space})`,
+      `hsl(120${space},100%,50%)`, `hsl(120 100% 50% / ${space}50%)`,
+      `oklch(50% 0 0${space})`, `oklch(50% 0 0 / ${space}0.5)`,
+    ]) {
+      assert.equal(parseColorInput(color), null, JSON.stringify(color))
+      if (color.startsWith('rgb')) {
+        assert.deepEqual(parseRgbCss(color), { hex: '#ffffff', alpha: 1 }, JSON.stringify(color))
+      }
+    }
+    assert.deepEqual(parseColorInput(space + 'red' + space), parseColorInput('red'))
+    assert.deepEqual(parseRgbCss(space + 'rgb(255 0 0)' + space), { hex: '#ff0000', alpha: 1 })
+  }
+  for (const space of [' ', '\t', '\n', '\f', '\r', '\r\n', ' \t\n\f\r ']) {
+    const rgb = `rgb(${space}255${space}0${space}0${space}/${space}.5${space})`
+    const rgba = `rgba(${space}255${space},${space}0,${space}0,${space}.5${space})`
+    for (const value of [rgb, rgba]) {
+      assert.deepEqual(parseColorInput(value), parseColorInput('rgb(255 0 0 / .5)'))
+      assert.deepEqual(parseRgbCss(value), { hex: '#ff0000', alpha: .5 })
+    }
+    assert.deepEqual(parseColorInput(`hsl(120${space},100%,50%)`), parseColorInput('hsl(120,100%,50%)'))
+    assert.deepEqual(parseColorInput(`oklch(50% 0 0${space}/${space}.5)`), parseColorInput('oklch(50% 0 0 / .5)'))
+  }
+})
+
 test('extended parser rejects mixed separators, malformed tokens and contextual expressions', () => {
   for (const color of [
     'rgb(1, 2 3)', 'rgb(1 2 3, .5)', 'rgb(1, 2, 3 / .5)', 'rgb(1, 2%, 3)',

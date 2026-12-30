@@ -197,6 +197,23 @@ function roundPercent(value) {
 const NUMBER_TOKEN = /^[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?$/
 const HUE_TOKEN = /^([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)?$/
 
+/** @param {number} code */
+function isCssWhitespace(code) {
+  return code === 32 || code === 9 || code === 10 || code === 12 || code === 13
+}
+
+/** @param {string} value */
+function trimCssWhitespace(value) {
+  // JavaScript trim() also removes non-CSS spaces such as NBSP. Keep
+  // broad trimming at the outer API only, and use CSS whitespace inside
+  // functional syntax. Scan only the ends of the token.
+  let start = 0
+  let end = value.length
+  while (start < end && isCssWhitespace(value.charCodeAt(start))) start++
+  while (end > start && isCssWhitespace(value.charCodeAt(end - 1))) end--
+  return value.slice(start, end)
+}
+
 function parseFunction(value) {
   const match = value.match(/^(rgba?|hsla?|oklch)\(([\s\S]*)\)$/)
   if (!match) return null
@@ -204,15 +221,15 @@ function parseFunction(value) {
   const legacy = body.includes(',')
   if (legacy) {
     if (name === 'oklch' || body.includes('/')) return null
-    const tokens = body.split(',', 5).map(token => token.trim())
+    const tokens = body.split(',', 5).map(trimCssWhitespace)
     if (tokens.length !== 3 && tokens.length !== 4) return null
     return { name, components: tokens.slice(0, 3), alpha: tokens[3], legacy }
   }
   const parts = body.split('/', 3)
   if (parts.length > 2) return null
-  const components = parts[0].trim().split(/[\t\n\f\r ]+/, 4)
+  const components = trimCssWhitespace(parts[0]).split(/[\t\n\f\r ]+/, 4)
   if (components.length !== 3) return null
-  return { name, components, alpha: parts[1]?.trim(), legacy }
+  return { name, components, alpha: parts[1] === undefined ? undefined : trimCssWhitespace(parts[1]), legacy }
 }
 
 function parseComponent(token, numberScale, percentScale, allowNone) {
