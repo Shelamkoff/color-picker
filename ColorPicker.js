@@ -405,8 +405,7 @@ export class ColorPicker {
       // A newer control selection replaces the input and retires its IME draft.
       this.#resetComposition()
       this.#colorInput.value = this.#formattedColor()
-      this.#invalidDraftMarked = false
-      this.#colorInput.removeAttribute('aria-invalid')
+      this.#clearDraftError()
     }
     this.#syncedInput = this.#colorInput.value
     if (this.#formatBtn.textContent !== this.#colorFormat) {
@@ -436,6 +435,13 @@ export class ColorPicker {
     this.#colorInput?.setAttribute('aria-invalid', 'true')
   }
 
+  #clearDraftError() {
+    if (!this.#invalidDraftMarked) return
+    this.#invalidDraftMarked = false
+    // A host may have replaced our indication with its own diagnostic.
+    if (this.#colorInput?.getAttribute('aria-invalid') === 'true') this.#colorInput.removeAttribute('aria-invalid')
+  }
+
   #reconcileVisibleDraftValidity() {
     // A superseded edit cannot own the model or the replacement interaction,
     // but its still-visible draft must have the correct validity indication.
@@ -444,11 +450,7 @@ export class ColorPicker {
     // Returning to the last synchronized (possibly rounded) value is valid
     // without reparsing it, even after an invalid draft was marked.
     if (input.value !== this.#syncedInput && !parseColorInput(input.value)) this.#markDraftInvalid()
-    else if (this.#invalidDraftMarked) {
-      this.#invalidDraftMarked = false
-      // Do not remove an unrelated indication installed by the host.
-      if (input.getAttribute('aria-invalid') === 'true') input.removeAttribute('aria-invalid')
-    }
+    else this.#clearDraftError()
   }
 
   #syncColorFromInput(apply = false) {
@@ -563,8 +565,7 @@ export class ColorPicker {
       this.#markDraftInvalid()
       return
     }
-    this.#invalidDraftMarked = false
-    this.#colorInput.removeAttribute('aria-invalid')
+    this.#clearDraftError()
     this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = parsed.a
     this.#updateUI(false)
     this.#options.onChange?.(this.#toCss())

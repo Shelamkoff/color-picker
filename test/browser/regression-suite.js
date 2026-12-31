@@ -1564,6 +1564,32 @@ export async function runColorPickerRegressions(ColorPicker) {
     } finally { mock.restore() }
   })
 
+  test('late IME input after reopening updates validity without publishing a change', () => {
+    const changes = []
+    const picker = mount({ onChange: value => changes.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    composition(input, 'compositionstart')
+    picker.close()
+    picker.open('#123456')
+    composingInput(input, 'invalid', 'invalid')
+    assert(input.getAttribute('aria-invalid') === 'true', 'Late invalid text was not marked')
+    composingInput(input, 'red', 'red')
+    assert(!input.hasAttribute('aria-invalid'), 'Corrected text kept a stale error')
+    assert(changes.length === 0, 'Superseded input committed a change')
+  })
+
+  test('valid input and Apply preserve validation installed by the host', () => {
+    const picker = mount()
+    const input = enter(picker, 'invalid')
+    input.setAttribute('aria-invalid', 'grammar')
+    input.setCustomValidity('Host validation')
+    enter(picker, 'blue')
+    assert(input.getAttribute('aria-invalid') === 'grammar', 'Editing cleared a host diagnostic')
+    press(input, 'Enter')
+    assert(input.getAttribute('aria-invalid') === 'grammar' && input.validationMessage === 'Host validation',
+      'Applying a valid color cleared a host diagnostic')
+  })
+
   for (const item of cases) {
     try {
       await item.run()
