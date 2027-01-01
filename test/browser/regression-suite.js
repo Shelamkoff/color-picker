@@ -475,6 +475,32 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  for (const [outer, nested] of [['pick', 'destroy'], ['open', 'close'], ['close', 'open'], ['pick', 'open']]) {
+    test(`EyeDropper abort during ${outer} respects a nested ${nested}`, () => {
+      const mock = mockEyeDropper()
+      try {
+        const picker = mount()
+        const button = control(picker, '.oe-color-btn--eyedropper')
+        button.click()
+        mock.pending[0].signal.addEventListener('abort', () => {
+          if (nested === 'open') picker.open('#0000ff')
+          else picker[nested]()
+        })
+        if (outer === 'pick') button.click()
+        else if (outer === 'open') picker.open('#00ff00')
+        else picker.close()
+
+        assert(mock.pending.length === 1, 'A stale request opened after abort')
+        if (nested === 'close') assert(picker.element.style.display === 'none', 'Nested close was lost')
+        if (nested === 'destroy') assert(!picker.element.isConnected, 'Destroyed picker remained mounted')
+        if (nested === 'open') {
+          assert(picker.element.style.display !== 'none', 'Nested open was hidden')
+          assert(control(picker, '.oe-color-hex').value === '#0000ff', 'Nested color was lost')
+        }
+      } finally { mock.restore() }
+    })
+  }
+
   test('a new EyeDropper request aborts its predecessor', async () => {
     const mock = mockEyeDropper()
     let picker

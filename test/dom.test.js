@@ -63,3 +63,35 @@ test('a picker shields its host from pointer focus changes except on the editabl
   picker.destroy()
   assert.equal(down(button), true)
 })
+
+test('cancelled keys do not change, submit or close a color picker', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  const changed = [], applied = []
+  const picker = new ColorPicker({
+    ownerDocument: window.document,
+    onChange: color => changed.push(color),
+    onApply: color => applied.push(color),
+  })
+  t.after(async () => { picker.destroy(); await window.happyDOM.close() })
+  const { element } = picker
+  window.document.body.append(element)
+  picker.open('#ff0000')
+  const input = element.querySelector('input[type=text]')
+  const press = (target, key) => target.dispatchEvent(new window.KeyboardEvent('keydown', {
+    key, bubbles: true, cancelable: true,
+  }))
+  const cancel = event => event.preventDefault()
+  window.document.body.addEventListener('keydown', cancel, true)
+  for (const slider of element.querySelectorAll('[role=slider]')) press(slider, 'ArrowLeft')
+  press(input, 'Enter')
+  press(input, 'Escape')
+  assert.deepEqual(changed, [])
+  assert.deepEqual(applied, [])
+  assert.notEqual(element.style.display, 'none')
+  window.document.body.removeEventListener('keydown', cancel, true)
+  press(input, 'Enter')
+  assert.deepEqual(applied, ['rgb(255, 0, 0)'])
+  press(input, 'Escape')
+  assert.equal(element.style.display, 'none')
+})

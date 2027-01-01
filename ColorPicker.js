@@ -1,6 +1,6 @@
 import {
   COLOR_FORMATS, hsvToRgb,
-  formatColor, roundAlpha, parseColorInput,
+  formatColor, parseColorInput,
 } from './colorMath.js'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -129,7 +129,7 @@ export class ColorPicker {
     if (!parsed) throw new TypeError(`Invalid color: ${hex}`)
     const resolvedAlpha = alpha ?? parsed.a
     if (!Number.isFinite(resolvedAlpha)) throw new RangeError('Color alpha must be a finite number')
-    this.#stopInteractions()
+    if (!this.#stopInteractions()) return
     this.#hue = parsed.h
     this.#sat = parsed.s
     this.#val = parsed.v
@@ -141,8 +141,7 @@ export class ColorPicker {
 
   close() {
     this.#isOpen = false
-    this.#stopInteractions()
-    this.#el.style.display = 'none'
+    if (this.#stopInteractions()) this.#el.style.display = 'none'
   }
 
   destroy() {
@@ -156,11 +155,15 @@ export class ColorPicker {
   }
 
   #stopInteractions() {
-    this.#asyncVersion += 1
-    this.#eyeDropperController?.abort()
+    // Abort listeners can synchronously reopen or destroy this picker.
+    const version = ++this.#asyncVersion
+    const controller = this.#eyeDropperController
+    const stopDrag = this.#stopDrag
     this.#eyeDropperController = null
-    this.#stopDrag?.()
     this.#stopDrag = null
+    stopDrag?.()
+    controller?.abort()
+    return version === this.#asyncVersion
   }
 
   /** @param {Document} document */
@@ -178,7 +181,7 @@ export class ColorPicker {
       e.stopPropagation()
     }, { signal: this.#listenerController.signal })
     root.addEventListener('keydown', (e) => {
-      if (!this.#isOpen || e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
+      if (e.key !== 'Escape' || !this.#canHandleKey(e)) return
       e.preventDefault()
       e.stopPropagation()
       this.close()
@@ -238,8 +241,7 @@ export class ColorPicker {
     this.#colorInput.setAttribute('aria-label', 'Color value')
     this.#colorInput.addEventListener('keydown', (e) => {
       e.stopPropagation()
-      // Some IMEs report the commit key after isComposing has already cleared.
-      if (!this.#isOpen || e.isComposing || e.keyCode === 229) return
+      if (!this.#canHandleKey(e)) return
       if (e.key === 'Enter') {
         e.preventDefault()
         this.#applyFromInput()
@@ -299,14 +301,17 @@ export class ColorPicker {
     // @ts-ignore — EyeDropper Web API
     const EyeDropper = view?.EyeDropper
     if (!this.#isOpen || typeof EyeDropper !== 'function') return
-    this.#eyeDropperController?.abort()
+    const previous = this.#eyeDropperController
     const Controller = view?.AbortController ?? AbortController
     const controller = new Controller()
     this.#eyeDropperController = controller
     const asyncVersion = ++this.#asyncVersion
     let result
     try {
+      previous?.abort()
+      if (controller.signal.aborted) return
       const dropper = new EyeDropper()
+      if (controller.signal.aborted) return
       result = await dropper.open({ signal: controller.signal })
     } catch {
       return
@@ -315,7 +320,7 @@ export class ColorPicker {
     }
     if (!this.#isOpen || this.#destroyed || this.#asyncVersion !== asyncVersion) return
     const parsed = parseColorInput(result?.sRGBHex)
-    if (!parsed) return
+    if (!parsed || this.#asyncVersion !== asyncVersion) return
     this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = 1
     this.#updateUI()
     this.#options.onChange?.(this.#toCss())
@@ -351,10 +356,7 @@ export class ColorPicker {
   }
 
   #toCss() {
-    const { r, g, b } = hsvToRgb(this.#hue, this.#sat, this.#val)
-    return this.#alpha < 1
-      ? `rgba(${r}, ${g}, ${b}, ${roundAlpha(this.#alpha)})`
-      : `rgb(${r}, ${g}, ${b})`
+    return formatColor(this.#hue, this.#sat, this.#val, this.#alpha, 'RGB')
   }
 
   #notifyFormatChange() {
@@ -428,9 +430,15 @@ export class ColorPicker {
     this.#options.onChange?.(this.#toCss())
   }
 
+  /** @param {KeyboardEvent} event */
+  #canHandleKey(event) {
+    // Some IMEs report the commit key after isComposing has already cleared.
+    return this.#isOpen && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
+  }
+
   /** @param {KeyboardEvent} e */
   #handleSvKeydown = (e) => {
-    if (!this.#isOpen) return
+    if (!this.#canHandleKey(e)) return
     const step = e.shiftKey ? 0.1 : 0.01
     let handled = true
     switch (e.key) {
@@ -447,7 +455,7 @@ export class ColorPicker {
 
   /** @param {KeyboardEvent} e */
   #handleHueKeydown = (e) => {
-    if (!this.#isOpen) return
+    if (!this.#canHandleKey(e)) return
     const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 10 : 1
     let handled = true
     switch (e.key) {
@@ -466,7 +474,7 @@ export class ColorPicker {
 
   /** @param {KeyboardEvent} e */
   #handleAlphaKeydown = (e) => {
-    if (!this.#isOpen) return
+    if (!this.#canHandleKey(e)) return
     const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 0.1 : 0.01
     let handled = true
     switch (e.key) {
