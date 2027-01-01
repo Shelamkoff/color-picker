@@ -95,3 +95,87 @@ test('cancelled keys do not change, submit or close a color picker', async t => 
   press(input, 'Escape')
   assert.equal(element.style.display, 'none')
 })
+
+test('picker reads class options once, including the owner document and prototype callbacks', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  t.after(() => window.happyDOM.close())
+  let reads = 0
+  const applied = []
+  class Settings {
+    #results = applied
+    get ownerDocument() { reads++; return window.document }
+    get showRemove() { return false }
+    onApply(value) { this.#results.push(value) }
+  }
+  const picker = new ColorPicker(new Settings())
+  t.after(() => picker.destroy())
+  window.document.body.append(picker.element)
+  picker.open('#ff0000')
+  picker.element.querySelector('.oe-color-btn--apply').click()
+  assert.equal(picker.element.ownerDocument, window.document)
+  assert.equal(reads, 1)
+  assert.equal(picker.element.querySelector('.oe-color-btn--remove'), null)
+  assert.deepEqual(applied, ['rgb(255, 0, 0)'])
+})
+
+test('own option methods retain their original settings snapshot', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  t.after(() => window.happyDOM.close())
+  const calls = []
+  const settings = {
+    ownerDocument: window.document,
+    label: 'preview',
+    onApply(value) { calls.push([this.label, value]) },
+  }
+  const picker = new ColorPicker(settings)
+  t.after(() => picker.destroy())
+  settings.label = 'changed'
+  window.document.body.append(picker.element)
+  picker.open('#ff0000')
+  picker.element.querySelector('.oe-color-btn--apply').click()
+  assert.deepEqual(calls, [['preview', 'rgb(255, 0, 0)']])
+})
+
+test('the picker opens named colors without Object.hasOwn', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  t.after(() => window.happyDOM.close())
+  const hasOwn = Object.hasOwn
+  let picker
+  try {
+    Object.hasOwn = undefined
+    picker = new ColorPicker({ ownerDocument: window.document })
+    picker.open('rebeccapurple')
+    assert.equal(picker.element.querySelector('input[type=text]').value, '#663399')
+  } finally {
+    Object.hasOwn = hasOwn
+    picker?.destroy()
+  }
+})
+
+test('open distinguishes an omitted alpha from an explicitly non-numeric alpha', async t => {
+  const { ColorPicker } = await import('../index.js')
+  const window = new Window()
+  t.after(() => window.happyDOM.close())
+  const picker = new ColorPicker({ ownerDocument: window.document })
+  t.after(() => picker.destroy())
+  window.document.body.append(picker.element)
+  const input = picker.element.querySelector('.oe-color-hex')
+  picker.open('#12345680')
+  assert.equal(input.value, '#12345680')
+  assert.throws(() => picker.open('#ff0000', null), RangeError)
+  assert.equal(input.value, '#12345680')
+  assert.equal(picker.element.style.display, '')
+  picker.open('#ff000080', undefined)
+  assert.equal(input.value, '#ff000080')
+  picker.open('#ff000080', 0)
+  assert.equal(input.value, '#ff000000')
+  picker.open('#ff000080', 2)
+  assert.equal(input.value, '#ff0000')
+  picker.close()
+  assert.throws(() => picker.open('#00ff00', null), RangeError)
+  assert.equal(picker.element.style.display, 'none')
+  assert.equal(input.value, '#ff0000')
+})

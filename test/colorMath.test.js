@@ -240,6 +240,41 @@ test('RGB helper shares extended syntax while retaining clamping and white fallb
   assert.deepEqual(parseRgbCss('rebeccapurple'), { hex: '#ffffff', alpha: 1 })
 })
 
+test('functional color syntax permits only CSS whitespace within parentheses', () => {
+  // Broad trimming of an entire pasted color is a documented convenience.
+  // Inside a function, CSS whitespace is TAB, LF, FF, CR or SPACE.
+  const spaces = [
+    '\v', '\u00a0', '\u1680', '\u2000', '\u2003', '\u2007', '\u200a',
+    '\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff',
+  ]
+  for (const space of spaces) {
+    for (const color of [
+      `rgb(255,${space}0,0)`, `rgba(255,0,0,${space}.5)`,
+      `rgb(${space}255 0 0)`, `rgb(255${space}0 0)`,
+      `rgb(255 0 0${space}/ .5)`, `rgb(255 0 0 / .5${space})`,
+      `hsl(120${space},100%,50%)`, `hsl(120 100% 50% / ${space}50%)`,
+      `oklch(50% 0 0${space})`, `oklch(50% 0 0 / ${space}0.5)`,
+    ]) {
+      assert.equal(parseColorInput(color), null, JSON.stringify(color))
+      if (color.startsWith('rgb')) {
+        assert.deepEqual(parseRgbCss(color), { hex: '#ffffff', alpha: 1 }, JSON.stringify(color))
+      }
+    }
+    assert.deepEqual(parseColorInput(space + 'red' + space), parseColorInput('red'))
+    assert.deepEqual(parseRgbCss(space + 'rgb(255 0 0)' + space), { hex: '#ff0000', alpha: 1 })
+  }
+  for (const space of [' ', '\t', '\n', '\f', '\r', '\r\n', ' \t\n\f\r ']) {
+    const rgb = `rgb(${space}255${space}0${space}0${space}/${space}.5${space})`
+    const rgba = `rgba(${space}255${space},${space}0,${space}0,${space}.5${space})`
+    for (const value of [rgb, rgba]) {
+      assert.deepEqual(parseColorInput(value), parseColorInput('rgb(255 0 0 / .5)'))
+      assert.deepEqual(parseRgbCss(value), { hex: '#ff0000', alpha: .5 })
+    }
+    assert.deepEqual(parseColorInput(`hsl(120${space},100%,50%)`), parseColorInput('hsl(120,100%,50%)'))
+    assert.deepEqual(parseColorInput(`oklch(50% 0 0${space}/${space}.5)`), parseColorInput('oklch(50% 0 0 / .5)'))
+  }
+})
+
 test('extended parser rejects mixed separators, malformed tokens and contextual expressions', () => {
   for (const color of [
     'rgb(1, 2 3)', 'rgb(1 2 3, .5)', 'rgb(1, 2, 3 / .5)', 'rgb(1, 2%, 3)',
@@ -287,12 +322,114 @@ test('fractional RGB half-byte ties survive the HSV round trip', () => {
   }
 })
 
+test('mixed fractional RGB channels preserve exact half-byte ties in every hue sector', () => {
+  const sample = [105.5, 13.4999, 198.5]
+  const cases = [
+    sample, [sample[0], sample[2], sample[1]], [sample[1], sample[0], sample[2]],
+    [sample[1], sample[2], sample[0]], [sample[2], sample[0], sample[1]],
+    [sample[2], sample[1], sample[0]],
+    [244.500000001, 14.5, 185.5], [166.5, 0.5, 251.500000001],
+    [253.499999999, 19.5, 242.5], [244.5, 1.499999999, 249.5],
+    [239.5, 11.5, 249.500000001], [246.500000001, 1.5, 129.5],
+  ]
+  // Exercise all three channels independently: exact ties and values on
+  // either side must not be conflated. Expected bytes are rounded directly,
+  // independently of the HSV conversion or its tolerance.
+  let seed = 0x5e17ab3d
+  const random = limit => {
+    seed = (1664525 * seed + 1013904223) >>> 0
+    return (seed >>> 8) % limit
+  }
+  for (let i = 0; i < 12000; i++) {
+    cases.push(Array.from({ length: 3 }, () => random(255) + 0.5 + [-1e-9, 0, 1e-9][random(3)]))
+  }
+  for (const channels of cases) {
+    const css = `rgb(${channels.join(' ')} / .5)`
+    const parsed = parseColorInput(css)
+    assert.ok(parsed, css)
+    const [r, g, b] = channels.map(Math.round)
+    assert.deepEqual(hsvToRgb(parsed.h, parsed.s, parsed.v), { r, g, b }, css)
+    assert.equal(hsvToHex(parsed.h, parsed.s, parsed.v), parseRgbCss(css).hex, css)
+    assert.equal(formatColor(parsed.h, parsed.s, parsed.v, parsed.a, 'RGB'), `rgba(${r}, ${g}, ${b}, 0.5)`, css)
+    assert.equal(formatColor(parsed.h, parsed.s, parsed.v, parsed.a, 'HEX'), parseRgbCss(css).hex + '80', css)
+  }
+})
+
 test('RGB byte rounding preserves values meaningfully below and above half-byte ties', () => {
   for (const byte of [0, 25, 76, 127, 254]) {
     const below = (byte + 0.5 - 1e-9) / 255
     const above = (byte + 0.5 + 1e-9) / 255
     assert.deepEqual(hsvToRgb(0, 0, below), { r: byte, g: byte, b: byte })
     assert.deepEqual(hsvToRgb(0, 0, above), { r: byte + 1, g: byte + 1, b: byte + 1 })
+  }
+})
+
+test('every exact byte-RGB half-degree hue rounds consistently in HSL', () => {
+  // Independent integer oracle: within one sector, a half-degree hue has
+  // an odd number of half-degrees and an integral middle channel.
+  let checked = 0
+  for (let chroma = 1; chroma <= 255; chroma++) {
+    for (let halfSteps = 1; halfSteps < 120; halfSteps += 2) {
+      if ((halfSteps * chroma) % 120 !== 0) continue
+      const angle = halfSteps / 2
+      for (let low = 0; low <= 255 - chroma; low++) {
+        const high = low + chroma
+        const middle = low + halfSteps * chroma / 120
+        for (const [r, g, b, expected] of [
+          [high, middle, low, angle],
+          [middle, high, low, 120 - angle],
+          [low, high, middle, 120 + angle],
+          [low, middle, high, 240 - angle],
+          [middle, low, high, 240 + angle],
+          [high, low, middle, 360 - angle],
+        ]) {
+          const { h, s, v } = rgbToHsv(r / 255, g / 255, b / 255)
+          assert.equal(h, expected, `RGB ${r},${g},${b}`)
+          assert.equal(hsvToHsl(h, s, v).h, Math.round(expected))
+          assert.deepEqual(hsvToRgb(h, s, v), { r, g, b })
+          checked++
+        }
+      }
+    }
+  }
+  assert.equal(checked, 250752)
+})
+
+test('byte-derived hue correction preserves other color fields and explicit adjacent hues', () => {
+  for (const [hex, rgb, expected] of [
+    ['#210a09', 'rgb(33 10 9)', 'hsl(3, 57%, 8%)'],
+    ['#21220a', 'rgb(33 34 10)', 'hsl(63, 55%, 9%)'],
+    ['#049c89', 'rgb(4 156 137)', 'hsl(173, 95%, 31%)'],
+    ['#1a2122', 'rgb(26 33 34)', 'hsl(188, 13%, 12%)'],
+    ['#222129', 'rgb(34 33 41)', 'hsl(248, 11%, 15%)'],
+    ['#453d42', 'rgb(69 61 66)', 'hsl(323, 6%, 25%)'],
+  ]) {
+    for (const color of [hex, rgb]) {
+      const { h, s, v, a } = parseColorInput(color)
+      assert.equal(formatColor(h, s, v, a, 'HSL'), expected)
+      assert.equal(formatColor(h, s, v, a, 'HEX'), hex)
+    }
+  }
+  // An explicitly provided hue below a tie must not be rounded upward
+  // by a blanket epsilon, including the immediately preceding float.
+  for (const [hue, expected] of [
+    [172.49999999999997, 172], [172.5, 173], [172.50000000000003, 173],
+    [2.4999999999999996, 2], [2.5, 3], [2.5000000000000004, 3],
+    [-2.500000001, 357], [-2.5, 358], [-2.499999999, 358],
+  ]) {
+    assert.equal(hsvToHsl(hue, .6, .5).h, expected)
+    const { h, s, v } = parseColorInput(`hsl(${hue} 60% 50%)`)
+    assert.equal(hsvToHsl(h, s, v).h, expected)
+  }
+  // A non-byte RGB input on either side keeps its original precision.
+  for (const [offset, expected] of [[-1e-9, 2], [1e-9, 3]]) {
+    const { h, s, v } = rgbToHsv(.8, .1 + .7 * (2.5 + offset) / 60, .1)
+    assert.equal(hsvToHsl(h, s, v).h, expected)
+  }
+  // Even a representable non-byte neighbor of a known byte tie is distinct.
+  for (const [offset, expected] of [[-Number.EPSILON / 2, 2], [Number.EPSILON / 2, 3]]) {
+    const { h, s, v } = rgbToHsv(33 / 255, 10 / 255 + offset, 9 / 255)
+    assert.equal(hsvToHsl(h, s, v).h, expected)
   }
 })
 
@@ -303,5 +440,49 @@ test('hue normalization preserves positive precision and canonicalizes zero', ()
     assert.ok(parsed)
     assert.equal(parsed.h, 0)
     assert.equal(Object.is(parsed.h, -0), false)
+  }
+})
+
+test('decimal alpha ties round up consistently in CSS results', () => {
+  assert.equal(roundAlpha(0.145), 0.15)
+  assert.equal(roundAlpha(0.285), 0.29)
+  assert.equal(roundAlpha(0.145 - 1e-12), 0.14)
+  assert.equal(formatColor(0, 1, 1, 0.575, 'RGB'), 'rgba(255, 0, 0, 0.58)')
+})
+
+test('HSL output rounds half-percent lightness consistently for neutral and saturated colors', () => {
+  assert.deepEqual(hsvToHsl(0, 0, 0.145), { h: 0, s: 0, l: 15 })
+  assert.equal(formatColor(0, 1, 0.29, 1, 'HSL'), 'hsl(0, 100%, 15%)')
+  assert.equal(formatColor(0, 1, 0.29 - 1e-12, 1, 'HSL'), 'hsl(0, 100%, 14%)')
+})
+
+test('HSL conversion preserves a half percent through intermediate HSV arithmetic', () => {
+  const { h, s, v, a } = parseColorInput('hsl(0 30% 40.5%)')
+  assert.equal(formatColor(h, s, v, a, 'HSL'), 'hsl(0, 30%, 41%)')
+  assert.equal(hsvToHsl(0, .14, .5).l, 47)
+  assert.equal(hsvToHsl(0, .14, .5 - 1e-12).l, 46)
+})
+
+test('HSL saturation rounds half percents correctly near white', () => {
+  for (const [percent, expected] of [[94.5, 95], [94.4999999999, 94], [0, 0]]) {
+    const { h, s, v } = parseColorInput(`hsl(60 ${percent}% 99%)`)
+    assert.equal(hsvToHsl(h, s, v).s, expected)
+  }
+})
+
+test('half-percent saturation survives the HSL round trip at every integer lightness', () => {
+  for (let lightness = 1; lightness < 100; lightness++) {
+    for (let percent = 0.5; percent < 100; percent++) {
+      const css = `hsl(60 ${percent}% ${lightness}%)`
+      const { h, s, v } = parseColorInput(css)
+      assert.equal(hsvToHsl(h, s, v).s, Math.ceil(percent), css)
+    }
+  }
+})
+
+test('saturation precision near white distinguishes a tie from a slightly lower value', () => {
+  for (const [percent, expected] of [[94.4999999999, 94], [94.5, 95]]) {
+    const { h, s, v } = parseColorInput(`hsl(60 ${percent}% 99.99%)`)
+    assert.equal(hsvToHsl(h, s, v).s, expected)
   }
 })

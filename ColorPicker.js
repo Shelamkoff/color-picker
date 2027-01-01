@@ -1,6 +1,6 @@
 import {
   COLOR_FORMATS, hsvToRgb,
-  formatColor, parseColorInput,
+  formatColor, parseColorInput, roundAlpha,
 } from './colorMath.js'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -49,6 +49,8 @@ function appendIcon(button, pathData, size = '16') {
  * }} ColorPickerOptions
  */
 
+/** @typedef {{version: number, edited: boolean, data: string, value: string, ended: boolean, committed: boolean}} CompositionDraft */
+
 /**
  * Reusable color picker UI component.
  * Renders SV area, hue bar, alpha bar, format toggle, hex input, eyedropper, apply/remove buttons.
@@ -65,14 +67,21 @@ export class ColorPicker {
   #sat = 0
   #val = 1
   #alpha = 1
+  /** @type {import('./colorMath.js').ColorFormat} */
   #colorFormat = 'HEX'
   #destroyed = false
   #isOpen = false
-  #inputDirty = false
+  #isComposing = false
+  /** @type {CompositionDraft | null} */
+  #compositionDraft = null
+  #syncedInput = ''
+  /** @type {string | null | undefined} */
+  #validityBeforeDraft
   #alphaGradientColor = ''
-  /** @type {(() => void) | null} */
-  #stopDrag = null
+  /** @type {{target: HTMLElement, pointerId: number, stop: () => void} | null} */
+  #drag = null
   #asyncVersion = 0
+  #formatVersion = 0
   /** @type {AbortController | null} */
   #eyeDropperController = null
   /** @type {AbortController} */
@@ -94,9 +103,21 @@ export class ColorPicker {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
       throw new TypeError('ColorPicker options must be an object')
     }
-    options = { ...options }
-    for (const callback of ['onApply', 'onRemove', 'onChange', 'onFormatChange']) {
-      if (options[callback] !== undefined && typeof options[callback] !== 'function') {
+    // Keep the existing receiver snapshot for own methods. Spread omits
+    // class accessors and non-enumerable settings, so read those separately.
+    const source = options
+    options = { ...source }
+    if (!Object.prototype.hasOwnProperty.call(options, 'ownerDocument')) options.ownerDocument = source.ownerDocument
+    if (!Object.prototype.hasOwnProperty.call(options, 'showRemove')) options.showRemove = source.showRemove
+    for (const callback of /** @type {const} */ (['onApply', 'onRemove', 'onChange', 'onFormatChange'])) {
+      if (!Object.prototype.hasOwnProperty.call(options, callback)) {
+        const method = source[callback]
+        // Prototype methods may use private fields on the settings instance.
+        if (method !== undefined) {
+          if (typeof method !== 'function') throw new TypeError(`ColorPicker ${callback} must be a function`)
+          Object.assign(options, { [callback]: method.bind(source) })
+        }
+      } else if (options[callback] !== undefined && typeof options[callback] !== 'function') {
         throw new TypeError(`ColorPicker ${callback} must be a function`)
       }
     }
@@ -127,9 +148,10 @@ export class ColorPicker {
     if (this.#destroyed) throw new Error('Cannot open a destroyed ColorPicker')
     const parsed = parseColorInput(hex)
     if (!parsed) throw new TypeError(`Invalid color: ${hex}`)
-    const resolvedAlpha = alpha ?? parsed.a
+    const resolvedAlpha = alpha === undefined ? parsed.a : alpha
     if (!Number.isFinite(resolvedAlpha)) throw new RangeError('Color alpha must be a finite number')
     if (!this.#stopInteractions()) return
+    this.#resetComposition()
     this.#hue = parsed.h
     this.#sat = parsed.s
     this.#val = parsed.v
@@ -141,29 +163,36 @@ export class ColorPicker {
 
   close() {
     this.#isOpen = false
-    if (this.#stopInteractions()) this.#el.style.display = 'none'
+    this.#resetComposition()
+    if (!this.#stopInteractions()) return
+    this.#el.style.display = 'none'
   }
 
   destroy() {
     if (this.#destroyed) return
     this.#destroyed = true
     this.#isOpen = false
+    this.#resetComposition()
     this.#stopInteractions()
     this.#listenerController.abort()
     this.#options = {}
     this.#el.remove()
   }
 
-  #stopInteractions() {
-    // Abort listeners can synchronously reopen or destroy this picker.
-    const version = ++this.#asyncVersion
+  #cancelEyeDropper() {
     const controller = this.#eyeDropperController
-    const stopDrag = this.#stopDrag
+    // Abort dispatch is synchronous and may start another interaction.
     this.#eyeDropperController = null
-    this.#stopDrag = null
-    stopDrag?.()
+    const version = ++this.#asyncVersion
     controller?.abort()
-    return version === this.#asyncVersion
+    return this.#asyncVersion === version
+  }
+
+  #stopInteractions() {
+    if (!this.#cancelEyeDropper()) return false
+    const version = this.#asyncVersion
+    this.#drag?.stop()
+    return this.#asyncVersion === version
   }
 
   /** @param {Document} document */
@@ -223,25 +252,49 @@ export class ColorPicker {
     this.#previewEl = ce('div', 'oe-color-preview')
 
     this.#formatBtn = ce('button', 'oe-color-format', { type: 'button' })
-    this.#formatBtn.setAttribute('aria-label', 'Change color format')
+    this.#formatBtn.setAttribute('aria-label', `${this.#colorFormat}, change color format`)
     this.#formatBtn.textContent = this.#colorFormat
     this.#formatBtn.addEventListener('click', (e) => {
+      if (e.defaultPrevented) return
       e.preventDefault(); e.stopPropagation()
-      if (!this.#isOpen) return
+      const previous = this.#toCss()
+      if (!this.#syncColorFromInput()) return
+      const version = this.#asyncVersion
+      // A nested format switch can supersede this notification without
+      // cancelling the active EyeDropper or drag.
+      const formatVersion = ++this.#formatVersion
       const idx = COLOR_FORMATS.indexOf(this.#colorFormat)
       this.#colorFormat = COLOR_FORMATS[(idx + 1) % COLOR_FORMATS.length] ?? 'HEX'
       this.#updateUI()
-      this.#notifyFormatChange()
+      const color = this.#toCss()
+      if (color !== previous) this.#options.onChange?.(color)
+      if (version === this.#asyncVersion && formatVersion === this.#formatVersion) this.#notifyFormatChange()
     }, { signal: this.#listenerController.signal })
 
     this.#colorInput = /** @type {HTMLInputElement} */ (document.createElement('input'))
     this.#colorInput.type = 'text'
     this.#colorInput.className = 'oe-color-hex'
+    // CSS color syntax stays LTR in an otherwise RTL host.
+    this.#colorInput.dir = 'ltr'
     this.#colorInput.spellcheck = false
     this.#colorInput.setAttribute('aria-label', 'Color value')
+    this.#colorInput.addEventListener('compositionstart', () => {
+      if (!this.#isOpen || !this.#colorInput) return
+      this.#isComposing = true
+      this.#compositionDraft = { version: this.#asyncVersion, edited: false, data: '', value: this.#colorInput.value,
+        ended: false, committed: false }
+    }, { signal: this.#listenerController.signal })
+    this.#colorInput.addEventListener('compositionend', (e) => this.#finishComposition(e), { signal: this.#listenerController.signal })
+    this.#colorInput.addEventListener('blur', () => {
+      // A blur may abandon composition without an end event. Do not discard
+      // a genuinely completed draft still waiting for its final input.
+      if (this.#isComposing) this.#resetComposition()
+    }, { signal: this.#listenerController.signal })
     this.#colorInput.addEventListener('keydown', (e) => {
-      e.stopPropagation()
       if (!this.#canHandleKey(e)) return
+      // Tab belongs to native focus navigation and the embedding host.
+      if (e.key === 'Tab') return
+      e.stopPropagation()
       if (e.key === 'Enter') {
         e.preventDefault()
         this.#applyFromInput()
@@ -251,7 +304,7 @@ export class ColorPicker {
         this.close()
       }
     }, { signal: this.#listenerController.signal })
-    this.#colorInput.addEventListener('input', () => this.#onInputChange(), { signal: this.#listenerController.signal })
+    this.#colorInput.addEventListener('input', (e) => this.#onInputChange(/** @type {InputEvent} */ (e)), { signal: this.#listenerController.signal })
 
     // Eyedropper
     const eyedropperBtn = ce('button', 'oe-color-btn oe-color-btn--eyedropper', { type: 'button' })
@@ -260,6 +313,7 @@ export class ColorPicker {
     // @ts-ignore — EyeDropper Web API
     if (typeof document.defaultView?.EyeDropper !== 'function') eyedropperBtn.style.display = 'none'
     eyedropperBtn.addEventListener('click', (e) => {
+      if (e.defaultPrevented) return
       e.preventDefault(); e.stopPropagation()
       void this.#pickFromScreen()
     }, { signal: this.#listenerController.signal })
@@ -269,6 +323,7 @@ export class ColorPicker {
     applyBtn.setAttribute('aria-label', 'Apply color')
     appendIcon(applyBtn, ICON_CHECK)
     applyBtn.addEventListener('click', (e) => {
+      if (e.defaultPrevented) return
       e.preventDefault(); e.stopPropagation()
       this.#applyFromInput()
     }, { signal: this.#listenerController.signal })
@@ -284,8 +339,9 @@ export class ColorPicker {
       removeBtn.setAttribute('aria-label', 'Remove color')
       appendIcon(removeBtn, ICON_REMOVE, '14')
       removeBtn.addEventListener('click', (e) => {
+        if (e.defaultPrevented) return
         e.preventDefault(); e.stopPropagation()
-        if (!this.#isOpen) return
+        if (!this.#isOpen || !this.#stopInteractions()) return
         this.#options.onRemove?.()
       }, { signal: this.#listenerController.signal })
       actions.append(removeBtn)
@@ -301,26 +357,26 @@ export class ColorPicker {
     // @ts-ignore — EyeDropper Web API
     const EyeDropper = view?.EyeDropper
     if (!this.#isOpen || typeof EyeDropper !== 'function') return
-    const previous = this.#eyeDropperController
+    if (!this.#stopInteractions()) return
     const Controller = view?.AbortController ?? AbortController
     const controller = new Controller()
     this.#eyeDropperController = controller
-    const asyncVersion = ++this.#asyncVersion
-    let result
+    const asyncVersion = this.#asyncVersion
+    let parsed
     try {
-      previous?.abort()
       if (controller.signal.aborted) return
       const dropper = new EyeDropper()
-      if (controller.signal.aborted) return
-      result = await dropper.open({ signal: controller.signal })
+      if (this.#asyncVersion !== asyncVersion) return
+      const result = await dropper.open({ signal: controller.signal })
+      if (this.#asyncVersion !== asyncVersion) return
+      parsed = parseColorInput(result?.sRGBHex)
     } catch {
       return
     } finally {
       if (this.#eyeDropperController === controller) this.#eyeDropperController = null
     }
     if (!this.#isOpen || this.#destroyed || this.#asyncVersion !== asyncVersion) return
-    const parsed = parseColorInput(result?.sRGBHex)
-    if (!parsed || this.#asyncVersion !== asyncVersion) return
+    if (!parsed) return
     this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = 1
     this.#updateUI()
     this.#options.onChange?.(this.#toCss())
@@ -348,45 +404,176 @@ export class ColorPicker {
     this.#svCursor.style.borderColor = (this.#val > 0.6 && this.#sat < 0.4) ? '#333' : '#fff'
     this.#previewEl.style.setProperty('--oe-preview-color', `rgba(${rgbStr}, ${this.#alpha})`)
     if (syncInput) {
-      this.#colorInput.value = formatColor(this.#hue, this.#sat, this.#val, this.#alpha, this.#colorFormat)
-      this.#inputDirty = false
-      this.#colorInput.removeAttribute('aria-invalid')
+      // A newer control selection replaces the input and retires its IME draft.
+      this.#resetComposition()
+      this.#colorInput.value = this.#formattedColor()
+      this.#clearDraftError()
     }
-    if (this.#formatBtn.textContent !== this.#colorFormat) this.#formatBtn.textContent = this.#colorFormat
+    this.#syncedInput = this.#colorInput.value
+    if (this.#formatBtn.textContent !== this.#colorFormat) {
+      this.#formatBtn.textContent = this.#colorFormat
+      this.#formatBtn.setAttribute('aria-label', `${this.#colorFormat}, change color format`)
+    }
   }
 
   #toCss() {
     return formatColor(this.#hue, this.#sat, this.#val, this.#alpha, 'RGB')
   }
 
+  #formattedColor() {
+    return formatColor(this.#hue, this.#sat, this.#val, this.#alpha, this.#colorFormat)
+  }
+
   #notifyFormatChange() {
-    const formatted = formatColor(this.#hue, this.#sat, this.#val, this.#alpha, this.#colorFormat)
+    const formatted = this.#formattedColor()
     this.#options.onFormatChange?.(formatted, this.#colorFormat)
   }
 
-  #applyFromInput() {
-    if (!this.#isOpen || !this.#colorInput) return
-    if (this.#inputDirty) {
-      const parsed = parseColorInput(this.#colorInput.value)
+  #markDraftInvalid() {
+    const input = this.#colorInput
+    if (!input) return
+    const current = input.getAttribute('aria-invalid')
+    // Keep an existing host error and the original value across repeated edits.
+    if (current === 'true') return
+    this.#validityBeforeDraft = current
+    input.setAttribute('aria-invalid', 'true')
+  }
+
+  #clearDraftError() {
+    const previous = this.#validityBeforeDraft
+    if (previous === undefined) return
+    this.#validityBeforeDraft = undefined
+    // A host may have replaced our indication with its own diagnostic.
+    const input = this.#colorInput
+    if (input?.getAttribute('aria-invalid') !== 'true') return
+    if (previous === null) input.removeAttribute('aria-invalid')
+    else input.setAttribute('aria-invalid', previous)
+  }
+
+  #reconcileVisibleDraftValidity() {
+    // A superseded edit cannot own the model or the replacement interaction,
+    // but its still-visible draft must have the correct validity indication.
+    const input = this.#colorInput
+    if (!this.#isOpen || !input) return
+    // Returning to the last synchronized (possibly rounded) value is valid
+    // without reparsing it, even after an invalid draft was marked.
+    if (input.value !== this.#syncedInput && !parseColorInput(input.value)) this.#markDraftInvalid()
+    else this.#clearDraftError()
+  }
+
+  #syncColorFromInput(apply = false) {
+    if (!this.#isOpen || !this.#colorInput) return false
+    // A format-only switch leaves a held pointer or screen pick in progress.
+    // While composing, it formats the committed color rather than treating
+    // the unfinished draft as a new selection.
+    if (!apply && (this.#isComposing || this.#colorInput.value === this.#syncedInput)) return true
+    if (!this.#stopInteractions()) {
+      this.#reconcileVisibleDraftValidity()
+      return false
+    }
+    // A form or a host script can replace the visible text without input.
+    // Still keep full precision when the rounded display is untouched.
+    const value = this.#colorInput.value
+    if (value !== this.#syncedInput) {
+      const parsed = parseColorInput(value)
       if (!parsed) {
-        this.#colorInput.setAttribute('aria-invalid', 'true')
-        return
+        this.#markDraftInvalid()
+        return false
       }
       this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = parsed.a
     }
+    return true
+  }
+
+  #applyFromInput() {
+    if (this.#isComposing || !this.#syncColorFromInput(true)) return
     this.#updateUI()
     this.#options.onApply?.(this.#toCss())
   }
 
-  #onInputChange() {
-    if (!this.#isOpen || !this.#colorInput) return
-    this.#inputDirty = true
-    const parsed = parseColorInput(this.#colorInput.value)
-    if (!parsed) {
-      this.#colorInput.setAttribute('aria-invalid', 'true')
+  #resetComposition() {
+    this.#isComposing = false
+    this.#compositionDraft = null
+  }
+
+  /** @param {CompositionEvent} event */
+  #finishComposition(event) {
+    const draft = this.#compositionDraft
+    this.#isComposing = false
+    if (!draft || draft.version !== this.#asyncVersion || !this.#isOpen) {
+      this.#compositionDraft = null
       return
     }
-    this.#colorInput.removeAttribute('aria-invalid')
+    draft.ended = true
+    const finalData = event.data ?? ''
+    // Engines can deliver the final input before or after compositionend.
+    // Coalesce the completed draft; when final data is different and the
+    // field still contains the provisional text, wait for that final input.
+    queueMicrotask(() => {
+      if (this.#compositionDraft !== draft || draft.committed || draft.version !== this.#asyncVersion || !this.#isOpen) return
+      if ((draft.edited && draft.data === finalData) || this.#colorInput?.value !== draft.value) this.#commitInputChange(draft)
+    })
+  }
+
+  /** @param {InputEvent} event */
+  #onInputChange(event) {
+    if (!this.#isOpen || !this.#colorInput) return
+    const draft = this.#compositionDraft
+    if (this.#isComposing) {
+      // Preserve current interaction retirement and visible validity, but
+      // do not publish an in-progress IME candidate as a committed color.
+      if (!draft || draft.version !== this.#asyncVersion || !this.#stopInteractions()) {
+        this.#reconcileVisibleDraftValidity()
+        return
+      }
+      if (this.#compositionDraft !== draft || !this.#isComposing) return
+      draft.version = this.#asyncVersion
+      draft.edited = true
+      draft.data = event.data ?? ''
+      draft.value = this.#colorInput.value
+      this.#reconcileVisibleDraftValidity()
+      return
+    }
+    if (draft?.ended && draft.version === this.#asyncVersion) {
+      if (!draft.committed) {
+        this.#commitInputChange(draft)
+        return
+      }
+      this.#compositionDraft = null
+      // A matching final input following compositionend is the same edit.
+      if (this.#colorInput.value === draft.value && (event.isComposing || event.inputType === 'insertCompositionText' || event.inputType === 'insertText')) return
+    } else if (draft) this.#compositionDraft = null
+    // An old composition input can arrive after a newer open/close or edit.
+    if (event.isComposing || event.inputType === 'insertCompositionText') {
+      this.#reconcileVisibleDraftValidity()
+      return
+    }
+    this.#commitInputChange()
+  }
+
+  /** @param {CompositionDraft | null} [draft] */
+  #commitInputChange(draft = null) {
+    if (!this.#isOpen || !this.#colorInput || !this.#stopInteractions()) {
+      this.#reconcileVisibleDraftValidity()
+      return
+    }
+    const value = this.#colorInput.value
+    if (draft) {
+      if (this.#compositionDraft !== draft) return
+      draft.committed = true
+      draft.value = value
+      draft.version = this.#asyncVersion
+      if (value === this.#syncedInput) {
+        this.#reconcileVisibleDraftValidity()
+        return
+      }
+    }
+    const parsed = parseColorInput(value)
+    if (!parsed) {
+      this.#markDraftInvalid()
+      return
+    }
+    this.#clearDraftError()
     this.#hue = parsed.h; this.#sat = parsed.s; this.#val = parsed.v; this.#alpha = parsed.a
     this.#updateUI(false)
     this.#options.onChange?.(this.#toCss())
@@ -396,7 +583,7 @@ export class ColorPicker {
     this.#svArea?.setAttribute('aria-valuenow', String(Math.round(this.#sat * 100)))
     this.#svArea?.setAttribute('aria-valuetext', `Saturation ${Math.round(this.#sat * 100)}%, brightness ${Math.round(this.#val * 100)}%`)
     this.#hueBar?.setAttribute('aria-valuenow', String(Math.round(this.#hue)))
-    this.#alphaBar?.setAttribute('aria-valuenow', String(Math.round(this.#alpha * 100)))
+    this.#alphaBar?.setAttribute('aria-valuenow', String(Math.round(roundAlpha(this.#alpha) * 100)))
   }
 
   /** @type {(e: PointerEvent) => void} */
@@ -430,71 +617,85 @@ export class ColorPicker {
     this.#options.onChange?.(this.#toCss())
   }
 
-  /** @param {KeyboardEvent} event */
-  #canHandleKey(event) {
-    // Some IMEs report the commit key after isComposing has already cleared.
-    return this.#isOpen && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
+  /** @param {KeyboardEvent} e */
+  #canHandleKey(e) {
+    // Shift changes the step. Other modifiers belong to the browser or host.
+    // Respect the input's composition lifecycle as well as each event's
+    // flags; IMEs can report the commit key after isComposing has cleared.
+    const inputComposing = this.#isComposing && e.target === this.#colorInput
+    return this.#isOpen && !inputComposing && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229
+      && !e.altKey && !e.ctrlKey && !e.metaKey
   }
 
   /** @param {KeyboardEvent} e */
   #handleSvKeydown = (e) => {
     if (!this.#canHandleKey(e)) return
     const step = e.shiftKey ? 0.1 : 0.01
-    let handled = true
+    let sat = this.#sat, val = this.#val
     switch (e.key) {
-      case 'ArrowLeft': this.#sat = Math.max(0, this.#sat - step); break
-      case 'ArrowRight': this.#sat = Math.min(1, this.#sat + step); break
-      case 'ArrowDown': this.#val = Math.max(0, this.#val - step); break
-      case 'ArrowUp': this.#val = Math.min(1, this.#val + step); break
-      case 'Home': this.#sat = 0; break
-      case 'End': this.#sat = 1; break
-      default: handled = false
+      case 'ArrowLeft': sat = Math.max(0, sat - step); break
+      case 'ArrowRight': sat = Math.min(1, sat + step); break
+      case 'ArrowDown': val = Math.max(0, val - step); break
+      case 'ArrowUp': val = Math.min(1, val + step); break
+      case 'Home': sat = 0; break
+      case 'End': sat = 1; break
+      default: return
     }
-    if (handled) this.#commitKeyboardChange(e)
+    this.#commitKeyboardChange(e, () => { this.#sat = sat; this.#val = val })
   }
 
   /** @param {KeyboardEvent} e */
   #handleHueKeydown = (e) => {
     if (!this.#canHandleKey(e)) return
     const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 10 : 1
-    let handled = true
+    let hue = this.#hue
     switch (e.key) {
       case 'ArrowLeft':
       case 'ArrowDown':
-      case 'PageDown': this.#hue = (this.#hue - step + 360) % 360; break
+      case 'PageDown': hue = (hue - step + 360) % 360; break
       case 'ArrowRight':
       case 'ArrowUp':
-      case 'PageUp': this.#hue = (this.#hue + step) % 360; break
-      case 'Home': this.#hue = 0; break
-      case 'End': this.#hue = 359; break
-      default: handled = false
+      case 'PageUp': hue = (hue + step) % 360; break
+      case 'Home': hue = 0; break
+      case 'End': hue = 359; break
+      default: return
     }
-    if (handled) this.#commitKeyboardChange(e)
+    this.#commitKeyboardChange(e, () => { this.#hue = hue })
   }
 
   /** @param {KeyboardEvent} e */
   #handleAlphaKeydown = (e) => {
     if (!this.#canHandleKey(e)) return
-    const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 0.1 : 0.01
-    let handled = true
+    // Use thousandths so half-percent inputs (e.g. 0.145) stay on the
+    // rounding boundary after a step. Keep any finer input precision.
+    const step = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown' ? 100 : 10
+    const thousandths = this.#alpha * 1000
+    let alpha
     switch (e.key) {
       case 'ArrowLeft':
       case 'ArrowDown':
-      case 'PageDown': this.#alpha = Math.max(0, this.#alpha - step); break
+      case 'PageDown': alpha = Math.max(0, thousandths - step) / 1000; break
       case 'ArrowRight':
       case 'ArrowUp':
-      case 'PageUp': this.#alpha = Math.min(1, this.#alpha + step); break
-      case 'Home': this.#alpha = 0; break
-      case 'End': this.#alpha = 1; break
-      default: handled = false
+      case 'PageUp': alpha = Math.min(1000, thousandths + step) / 1000; break
+      case 'Home': alpha = 0; break
+      case 'End': alpha = 1; break
+      default: return
     }
-    if (handled) this.#commitKeyboardChange(e)
+    this.#commitKeyboardChange(e, () => { this.#alpha = alpha })
   }
 
-  /** @param {KeyboardEvent} e */
-  #commitKeyboardChange(e) {
+  /**
+   * @param {KeyboardEvent} e
+   * @param {() => void} commit
+   */
+  #commitKeyboardChange(e, commit) {
     e.preventDefault()
     e.stopPropagation()
+    // Cancellation dispatch can synchronously hand ownership to another
+    // interaction. Keep the old edit out of the color model until it wins.
+    if (!this.#stopInteractions()) return
+    commit()
     this.#updateUI()
     this.#options.onChange?.(this.#toCss())
   }
@@ -504,16 +705,19 @@ export class ColorPicker {
    * @param {PointerEvent} e
    */
   #startDrag(handler, e) {
-    if (!this.#isOpen || this.#destroyed || this.#stopDrag) return
-    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (!this.#isOpen || this.#destroyed || this.#drag) return
+    if (e.defaultPrevented || e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
     const target = /** @type {HTMLElement} */ (e.currentTarget)
     const ownerDocument = target.ownerDocument
     const view = ownerDocument.defaultView
     const pointerId = e.pointerId
+    const trackPrimaryButton = (e.pointerType === 'mouse' || e.pointerType === 'pen') && (e.buttons & 1) !== 0
+    let captured = false
     let active = true
     const update = (/** @type {PointerEvent} */ event) => {
+      if (!this.#cancelEyeDropper() || !active) return
       try { handler(event) } catch (error) {
         stop()
         throw error
@@ -521,35 +725,66 @@ export class ColorPicker {
     }
     const onMove = (/** @type {PointerEvent} */ ev) => {
       if (!active || ev.pointerId !== pointerId) return
+      // A mouse button or pen tip can be released outside the document or
+      // while another button stays held. Do not treat subsequent hover as drag.
+      if (trackPrimaryButton && (ev.buttons & 1) === 0) return stop()
+      // A host can consume an individual move without ending the gesture.
+      if (ev.defaultPrevented) return
       ev.preventDefault()
       update(ev)
     }
     const onUp = (/** @type {PointerEvent} */ ev) => {
+      // A capture transfer reports loss on the previous owner first.
+      if (ev.type === 'lostpointercapture' && ev.target !== target && ev.target !== ownerDocument) return
       if (ev.pointerId === pointerId) stop()
+    }
+    const onVisibilityChange = () => {
+      if (ownerDocument.hidden) stop()
+    }
+    const releaseCapture = () => {
+      try {
+        if (target.hasPointerCapture(pointerId)
+          && (this.#drag?.target !== target || this.#drag.pointerId !== pointerId)) target.releasePointerCapture(pointerId)
+      } catch { /* pointer capture may already have ended */ }
     }
     const stop = () => {
       if (!active) return
       active = false
-      target.removeEventListener('pointermove', onMove)
+      if (captured) target.removeEventListener('pointermove', onMove)
+      else ownerDocument.removeEventListener('pointermove', onMove, true)
+      target.removeEventListener('lostpointercapture', onUp)
       ownerDocument.removeEventListener('pointerup', onUp, true)
       ownerDocument.removeEventListener('pointercancel', onUp, true)
       ownerDocument.removeEventListener('lostpointercapture', onUp, true)
+      ownerDocument.removeEventListener('visibilitychange', onVisibilityChange)
       view?.removeEventListener('blur', stop)
-      if (this.#stopDrag === stop) this.#stopDrag = null
-      try {
-        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
-      } catch { /* pointer capture may already have ended */ }
+      if (this.#drag === drag) this.#drag = null
+      releaseCapture()
     }
-    this.#stopDrag = stop
-    target.addEventListener('pointermove', onMove)
+    const drag = { target, pointerId, stop }
+    this.#drag = drag
+    target.addEventListener('lostpointercapture', onUp)
     // Removing the slider during a drag can retarget pointer events to the document.
     ownerDocument.addEventListener('pointerup', onUp, true)
     ownerDocument.addEventListener('pointercancel', onUp, true)
     ownerDocument.addEventListener('lostpointercapture', onUp, true)
+    ownerDocument.addEventListener('visibilitychange', onVisibilityChange)
     view?.addEventListener('blur', stop)
     target.focus({ preventScroll: true })
     if (!active) return
-    try { target.setPointerCapture(pointerId) } catch { /* synthetic or already released pointer */ }
-    if (active) update(e)
+    // A browser may silently decline capture. Listen on exactly one target
+    // so the drag still follows the pointer outside the slider without duplicates.
+    try {
+      target.setPointerCapture(pointerId)
+      captured = target.hasPointerCapture(pointerId)
+    } catch { /* fall back to the owner document */ }
+    if (!active) {
+      // Capture setup can finish after a host has retired this drag.
+      releaseCapture()
+      return
+    }
+    if (captured) target.addEventListener('pointermove', onMove)
+    else ownerDocument.addEventListener('pointermove', onMove, true)
+    update(e)
   }
 }

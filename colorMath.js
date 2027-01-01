@@ -59,9 +59,27 @@ export function rgbToHsv(r, g, b) {
   const s = max === 0 ? 0 : d / max
   const v = max
   if (d !== 0) {
-    if (max === r) h = 60 * (((g - b) / d + 6) % 6)
-    else if (max === g) h = 60 * ((b - r) / d + 2)
-    else h = 60 * ((r - g) / d + 4)
+    // Scale the local hue first, before adding a sector's angle. Adding a
+    // large offset before multiplication loses precision at RGB byte ties.
+    if (max === r) h = normalizeHue(60 * ((g - b) / d))
+    else if (max === g) h = 120 + 60 * ((b - r) / d)
+    else h = 240 + 60 * ((r - g) / d)
+
+    // Exact 8-bit RGB inputs have rational hue coordinates. Normalizing the
+    // channels to floats can move an exact half-degree below its rounding
+    // boundary. Recover those ties with integer arithmetic only when each
+    // channel is exactly on the byte lattice, not merely close to it.
+    const redByte = Math.round(r * 255)
+    const greenByte = Math.round(g * 255)
+    const blueByte = Math.round(b * 255)
+    if (r === redByte / 255 && g === greenByte / 255 && b === blueByte / 255) {
+      const chroma = Math.max(redByte, greenByte, blueByte) - Math.min(redByte, greenByte, blueByte)
+      const numerator = max === r ? 60 * (greenByte - blueByte)
+        : max === g ? 120 * chroma + 60 * (blueByte - redByte)
+          : 240 * chroma + 60 * (redByte - greenByte)
+      const hue = normalizeHue(numerator / chroma)
+      if (hue % 1 === 0.5) h = hue
+    }
   }
   return { h, s, v }
 }
@@ -94,7 +112,12 @@ export function hsvToRgb(h, s, v) {
   s = clamp(Number.isFinite(s) ? s : 0, 0, 1)
   v = clamp(Number.isFinite(v) ? v : 0, 0, 1)
   const c = v * s
-  const x = c * (1 - Math.abs((h / 60) % 2 - 1))
+  // Interpolate within the selected sector, instead of dividing the full
+  // hue and then subtracting its integer part. Keep the existing final
+  // byte-rounding tolerance, while avoiding extra intermediate rounding.
+  const sector = Math.floor(h / 60)
+  const fraction = (h - sector * 60) / 60
+  const x = c * (sector % 2 === 0 ? fraction : 1 - fraction)
   const m = v - c
   let r, g, b
   if (h < 60) { r = c; g = x; b = 0 }
@@ -121,9 +144,19 @@ export function hsvToHsl(h, s, v) {
   h = normalizeHue(Number.isFinite(h) ? h : 0)
   s = clamp(Number.isFinite(s) ? s : 0, 0, 1)
   v = clamp(Number.isFinite(v) ? v : 0, 0, 1)
-  const l = v * (1 - s / 2)
-  const sl = (l === 0 || l === 1) ? 0 : (v - l) / Math.min(l, 1 - l)
-  return { h: Math.round(h), s: Math.round(sl * 100), l: Math.round(l * 100) }
+  const halfChroma = v * s / 2
+  const l = v - halfChroma
+  // Near white, subtracting two nearly equal values loses saturation.
+  const scale = l <= 0.5 ? l : (1 - v) + halfChroma
+  const sl = scale === 0 ? 0 : halfChroma / scale
+  // Conversion can move an exact half percent a few float steps below
+  // its boundary. Only compensate derived values, never a supplied alpha.
+  const tolerance = 2 * Number.EPSILON
+  // Above mid-gray, rounding v can move 1 - v by at most half an
+  // ulp (EPSILON / 4). Bound the resulting error in the ratio.
+  const saturationTolerance = 4 * Number.EPSILON +
+    (l > 0.5 ? Math.min(1e-10, Number.EPSILON / (4 * scale)) : 0)
+  return { h: Math.round(h), s: roundPercent(sl + saturationTolerance), l: roundPercent(l + tolerance) }
 }
 
 /**
@@ -164,13 +197,38 @@ export function formatColor(h, s, v, a, fmt) {
  * @returns {number}
  */
 export function roundAlpha(a) {
-  return Math.round(clamp(Number.isFinite(a) ? a : 1, 0, 1) * 100) / 100
+  const alpha = clamp(Number.isFinite(a) ? a : 1, 0, 1)
+  return roundPercent(alpha) / 100
+}
+
+/** @param {number} value */
+function roundPercent(value) {
+  const lower = Math.floor(value * 100)
+  // Compare in the original scale: 0.145 * 100 falls just below 14.5.
+  return value >= (lower + 0.5) / 100 ? lower + 1 : lower
 }
 
 // Validate complete CSS number tokens. The decimal alternatives cannot both
 // consume a decimal point, avoiding ambiguous runs of digit quantifiers.
 const NUMBER_TOKEN = /^[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?$/
 const HUE_TOKEN = /^([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)?$/
+
+/** @param {number} code */
+function isCssWhitespace(code) {
+  return code === 32 || code === 9 || code === 10 || code === 12 || code === 13
+}
+
+/** @param {string} value */
+function trimCssWhitespace(value) {
+  // JavaScript trim() also removes non-CSS spaces such as NBSP. Keep
+  // broad trimming at the outer API only, and use CSS whitespace inside
+  // functional syntax. Scan only the ends of the token.
+  let start = 0
+  let end = value.length
+  while (start < end && isCssWhitespace(value.charCodeAt(start))) start++
+  while (end > start && isCssWhitespace(value.charCodeAt(end - 1))) end--
+  return value.slice(start, end)
+}
 
 function parseFunction(value) {
   const match = value.match(/^(rgba?|hsla?|oklch)\(([\s\S]*)\)$/)
@@ -179,15 +237,15 @@ function parseFunction(value) {
   const legacy = body.includes(',')
   if (legacy) {
     if (name === 'oklch' || body.includes('/')) return null
-    const tokens = body.split(',', 5).map(token => token.trim())
+    const tokens = body.split(',', 5).map(trimCssWhitespace)
     if (tokens.length !== 3 && tokens.length !== 4) return null
     return { name, components: tokens.slice(0, 3), alpha: tokens[3], legacy }
   }
   const parts = body.split('/', 3)
   if (parts.length > 2) return null
-  const components = parts[0].trim().split(/[\t\n\f\r ]+/, 4)
+  const components = trimCssWhitespace(parts[0]).split(/[\t\n\f\r ]+/, 4)
   if (components.length !== 3) return null
-  return { name, components, alpha: parts[1]?.trim(), legacy }
+  return { name, components, alpha: parts[1] === undefined ? undefined : trimCssWhitespace(parts[1]), legacy }
 }
 
 function parseComponent(token, numberScale, percentScale, allowNone) {
@@ -266,7 +324,7 @@ export function parseColorInput(str) {
     return { ...hexToHsv(hex.slice(0, 6)), a: hex.length === 8 ? parseInt(hex.slice(6), 16) / 255 : 1 }
   }
   if (str === 'transparent') return { h: 0, s: 0, v: 0, a: 0 }
-  if (Object.hasOwn(NAMED_COLORS, str)) return { ...hexToHsv(NAMED_COLORS[str]), a: 1 }
+  if (Object.prototype.hasOwnProperty.call(NAMED_COLORS, str)) return { ...hexToHsv(NAMED_COLORS[str]), a: 1 }
 
   const parsed = parseFunction(str)
   if (!parsed) return null
@@ -284,8 +342,9 @@ export function parseColorInput(str) {
     const sl = parseComponent(components[1], 100, 100, !legacy)
     const l = parseComponent(components[2], 100, 100, !legacy)
     if (h === null || !inUnitRange(sl) || !inUnitRange(l)) return null
-    const v = l + sl * Math.min(l, 1 - l)
-    const s = v === 0 ? 0 : 2 * (1 - l / v)
+    const halfChroma = sl * Math.min(l, 1 - l)
+    const v = l + halfChroma
+    const s = v === 0 ? 0 : 2 * halfChroma / v
     return { h, s, v, a }
   }
 

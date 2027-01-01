@@ -33,6 +33,7 @@ export function runColorOracle() {
     { css: '#f000', opaque: '#f00' },
     { css: 'rgb(18 52 86 / 25%)', opaque: 'rgb(18 52 86)' },
     { css: 'rgb(100% 0 50% / .4)', opaque: 'rgb(100% 0 50%)' },
+    { css: 'rgb(105.5 13.4999 198.5 / .5)', opaque: 'rgb(105.5 13.4999 198.5)', tolerance: 0 },
     { css: 'rgba(2.55e2 +0 0 / 5e-1)', opaque: 'rgb(255 0 0)' },
     { css: 'rgb(18 52 86 / 0%)', opaque: 'rgb(18 52 86)' },
     { css: 'rgb(none 255 none / 50%)', opaque: 'rgb(0 255 0)' },
@@ -91,7 +92,7 @@ export function runColorOracle() {
     const rgb = hsvToRgb(parsed.h, parsed.s, parsed.v)
     const actual = [rgb.r, rgb.g, rgb.b, Math.round(parsed.a * 255)]
     const expected = [...opaque.slice(0, 3), pixel[3]]
-    const tolerance = fixture.kind === 'name' || fixture.css.startsWith('#') ? 0 : 1
+    const tolerance = fixture.tolerance ?? (fixture.kind === 'name' || fixture.css.startsWith('#') ? 0 : 1)
     if (actual.some((channel, index) => !Number.isFinite(channel) || Math.abs(channel - expected[index]) > tolerance)) {
       report.failures.push({ css: fixture.css, expected, actual })
     }

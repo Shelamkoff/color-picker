@@ -95,11 +95,15 @@ export async function runColorPickerRegressions(ColorPicker) {
     picker.open('rgba(255, 0, 0, 0.25)')
     const input = control(picker, '.oe-color-hex')
     const before = input.value
-    let failure
-    try { picker.open('#00ff00', NaN) } catch (error) { failure = error }
-    assert(failure instanceof RangeError, 'Invalid alpha was not rejected')
-    control(picker, '.oe-color-btn--apply').click()
-    assert(input.value === before && applied.at(-1) === 'rgba(255, 0, 0, 0.25)', 'Rejected open partially replaced the current color')
+    for (const alpha of [NaN, null, Infinity, '0.5']) {
+      let failure
+      try { picker.open('#00ff00', alpha) } catch (error) { failure = error }
+      assert(failure instanceof RangeError, 'Invalid alpha was not rejected: ' + alpha)
+      control(picker, '.oe-color-btn--apply').click()
+      assert(input.value === before && applied.at(-1) === 'rgba(255, 0, 0, 0.25)', 'Rejected open partially replaced the current color')
+    }
+    picker.open('#00ff0080', undefined)
+    assert(input.value === '#00ff0080', 'Undefined alpha should retain the parsed opacity')
   })
 
   test('invalid options fail at construction', () => {
@@ -214,6 +218,29 @@ export async function runColorPickerRegressions(ColorPicker) {
     }
   })
 
+  test('hiding the document cancels a drag even without blur or pointerup', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    const previous = Object.getOwnPropertyDescriptor(document, 'hidden')
+    try {
+      pointer(hue, 'pointerdown')
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      pointer(hue, 'pointermove')
+      assert(changes === 1, 'The hidden document kept a live drag')
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true })
+      pointer(hue, 'pointerdown', { pointerId: 9 })
+      document.dispatchEvent(new Event('visibilitychange'))
+      pointer(hue, 'pointermove', { pointerId: 9 })
+      pointer(hue, 'pointerup', { pointerId: 9 })
+      assert(changes === 3, 'A visible document should allow a new drag')
+    } finally {
+      if (previous) Object.defineProperty(document, 'hidden', previous)
+      else delete document.hidden
+    }
+  })
+
   for (const interruption of ['lostpointercapture', 'blur']) {
     test(`${interruption} ends the active drag`, () => {
       let changed = 0
@@ -226,6 +253,263 @@ export async function runColorPickerRegressions(ColorPicker) {
       assert(changed === 1, 'An interrupted drag continued emitting changes')
     })
   }
+
+  for (const mode of ['throws', 'is ignored']) {
+    test(`a drag follows its pointer outside the slider when capture ${mode}`, () => {
+      const changes = []
+      const picker = mount({ onChange: color => changes.push(color) })
+      const hue = control(picker, '.oe-color-hue')
+      const rect = hue.getBoundingClientRect()
+      hue.setPointerCapture = () => {
+        if (mode === 'throws') throw new DOMException('Capture failed', 'NotFoundError')
+      }
+      hue.hasPointerCapture = () => false
+      const listeners = trackDragListeners()
+      try {
+        pointer(hue, 'pointerdown')
+        pointer(hue, 'pointermove', { clientX: rect.left + rect.width / 3 })
+        pointer(document.body, 'pointermove', { pointerId: 12, clientX: rect.left })
+        pointer(document.body, 'pointermove', { clientX: rect.left - 10 })
+        pointer(document.body, 'pointerup')
+        pointer(document.body, 'pointermove')
+        assert(changes.join('|') === 'rgb(0, 255, 255)|rgb(0, 255, 0)|rgb(255, 0, 0)',
+          `Missing, duplicated or stale drag event: ${changes.join(' | ')}`)
+        assert(listeners.count() === 0, 'Pointerup retained fallback drag listeners')
+      } finally {
+        picker.destroy()
+        listeners.restore()
+      }
+    })
+  }
+
+  for (const action of ['reopen', 'close', 'destroy']) {
+    test(`late capture acquired after ${action} is released with the retired drag`, () => {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      const hue = control(picker, '.oe-color-hue')
+      let captured = false, releases = 0
+      hue.setPointerCapture = () => {
+        if (action === 'reopen') picker.open('#123456')
+        else if (action === 'close') picker.close()
+        else picker.destroy()
+        captured = true
+      }
+      hue.hasPointerCapture = () => captured
+      hue.releasePointerCapture = () => { captured = false; releases++ }
+      const listeners = trackDragListeners()
+      try {
+        pointer(hue, 'pointerdown')
+        assert(!captured && releases === 1, 'Retired drag kept a late capture')
+        assert(listeners.count() === 0, 'Retired drag retained listeners')
+        pointer(hue, 'pointermove')
+        pointer(document.body, 'pointerup')
+        assert(changes.length === 0, 'Retired drag emitted a color')
+        if (action === 'reopen') assert(control(picker, '.oe-color-hex').value === '#123456', 'Reopen lost its color')
+        if (action === 'close') assert(picker.element.style.display === 'none', 'Close was overwritten')
+        if (action === 'destroy') assert(!picker.element.isConnected, 'Destroy was overwritten')
+      } finally { picker.destroy(); listeners.restore() }
+    })
+  }
+
+  for (const sameOwner of [true, false]) {
+    test(`late capture cleanup preserves the newer ${sameOwner ? 'same' : 'different'} target/pointer owner`, () => {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      const old = control(picker, '.oe-color-hue')
+      const next = sameOwner ? old : control(picker, '.oe-color-alpha')
+      const nextId = sameOwner ? 11 : 22
+      const captures = new Map()
+      for (const slider of new Set([old, next])) {
+        captures.set(slider, new Set())
+        slider.hasPointerCapture = id => captures.get(slider).has(id)
+        slider.releasePointerCapture = id => captures.get(slider).delete(id)
+        slider.setPointerCapture = id => captures.get(slider).add(id)
+      }
+      const nativeCapture = old.setPointerCapture
+      let reenter = true
+      old.setPointerCapture = id => {
+        if (reenter) {
+          reenter = false
+          picker.open('#123456')
+          pointer(next, 'pointerdown', { pointerId: nextId })
+        }
+        nativeCapture(id)
+      }
+      const listeners = trackDragListeners()
+      try {
+        pointer(old, 'pointerdown')
+        assert(old.hasPointerCapture(11) === sameOwner, 'Old late capture survived without current ownership')
+        assert(next.hasPointerCapture(nextId), 'Old cleanup released a newer drag capture')
+        assert(changes.length === 1, 'Retired drag published after the newer drag')
+        pointer(next, 'pointermove', { pointerId: nextId, clientX: 10 })
+        assert(changes.length === 2, 'New drag no longer owns movement')
+        pointer(next, 'pointerup', { pointerId: nextId, buttons: 0 })
+        assert(!next.hasPointerCapture(nextId) && listeners.count() === 0, 'New drag release left resources')
+      } finally { picker.destroy(); listeners.restore() }
+    })
+  }
+
+  for (const selector of ['.oe-color-sv', '.oe-color-hue', '.oe-color-alpha']) {
+    for (const capture of ['owned', 'fallback']) {
+      test(`cancelled active movement preserves the selected color and drag ownership (${selector}, ${capture})`, () => {
+        const changes = []
+        const picker = mount({ onChange: value => changes.push(value) })
+        const slider = control(picker, selector)
+        const rect = slider.getBoundingClientRect()
+        let captured = false, cancelMove = false, cancelled = 0
+        slider.setPointerCapture = () => { captured = capture === 'owned' }
+        slider.hasPointerCapture = () => captured
+        slider.releasePointerCapture = () => { captured = false }
+        const cancel = event => {
+          if (!cancelMove) return
+          event.preventDefault()
+          cancelled++
+        }
+        // Host capture runs before either the owned target listener or the
+        // document fallback installed by pointerdown.
+        document.addEventListener('pointermove', cancel, true)
+        const listeners = trackDragListeners()
+        const point = ratio => ({
+          clientX: rect.left + rect.width * ratio,
+          clientY: rect.top + rect.height * ratio,
+        })
+        const state = () => JSON.stringify({
+          value: control(picker, '.oe-color-hex').value,
+          preview: control(picker, '.oe-color-preview').style.getPropertyValue('--oe-preview-color'),
+          aria: slider.getAttribute('aria-valuenow'),
+          text: slider.getAttribute('aria-valuetext'),
+          changes,
+        })
+        try {
+          pointer(slider, 'pointerdown', point(.25))
+          const previous = state()
+          assert(changes.length === 1 && captured === (capture === 'owned'), 'Initial gesture did not start in the selected capture mode')
+          cancelMove = true
+          pointer(slider, 'pointermove', point(.5))
+          assert(cancelled === 1, 'Host cancellation did not reach the active drag')
+          assert(state() === previous, 'Cancelled move published a color or altered controls')
+          cancelMove = false
+          pointer(slider, 'pointermove', point(.75))
+          assert(changes.length === 2 && state() !== previous, 'The same held gesture did not resume')
+          const accepted = state()
+          // Lost primary-contact ownership is authoritative even when that
+          // movement was cancelled by the host.
+          cancelMove = true
+          pointer(slider, 'pointermove', { ...point(.9), buttons: 0, button: -1 })
+          assert(cancelled === 2 && listeners.count() === 0 && !captured, 'Cancelled release left active drag resources')
+          cancelMove = false
+          pointer(slider, 'pointermove', point(.1))
+          assert(state() === accepted, 'Hover after release changed the selected color')
+          pointer(slider, 'pointerdown', { ...point(.1), pointerId: 12 })
+          pointer(slider, 'pointerup', { pointerId: 12 })
+          assert(changes.length === 3 && listeners.count() === 0, 'The released gesture blocked the next drag')
+        } finally {
+          picker.destroy()
+          listeners.restore()
+          document.removeEventListener('pointermove', cancel, true)
+        }
+      })
+    }
+  }
+
+  test('a missed mouse release outside the document ends the fallback drag on return', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    hue.setPointerCapture = () => {}
+    hue.hasPointerCapture = () => false
+    const listeners = trackDragListeners()
+    try {
+      pointer(hue, 'pointerdown')
+      pointer(document.body, 'pointermove', { buttons: 0, button: -1 })
+      assert(changes === 1, 'Hover after an outside release changed the color')
+      assert(listeners.count() === 0, 'Lost mouse release left document listeners attached')
+      pointer(hue, 'pointerdown', { pointerId: 12 })
+      pointer(hue, 'pointerup', { pointerId: 12 })
+      assert(changes === 2, 'The stale gesture blocked the next drag')
+    } finally {
+      picker.destroy()
+      listeners.restore()
+    }
+  })
+
+  for (const pointerType of ['mouse', 'pen']) {
+    test(`a synthetic ${pointerType} stream without button masks can still drive the slider`, () => {
+      let changes = 0
+      const picker = mount({ onChange: () => changes++ })
+      const hue = control(picker, '.oe-color-hue')
+      pointer(hue, 'pointerdown', { pointerType, buttons: 0 })
+      pointer(hue, 'pointermove', { pointerType, buttons: 0, clientX: hue.getBoundingClientRect().left })
+      pointer(hue, 'pointerup', { pointerType, buttons: 0 })
+      assert(changes === 2, 'The unreported button mask suppressed movement')
+    })
+  }
+
+  for (const remaining of [2, 4]) {
+    test(`releasing the primary mouse button ends a drag with buttons=${remaining}`, () => {
+      let changes = 0
+      const picker = mount({ onChange: () => changes++ })
+      const hue = control(picker, '.oe-color-hue')
+      pointer(hue, 'pointerdown')
+      pointer(hue, 'pointermove', { buttons: remaining | 1, button: -1 })
+      assert(changes === 2, 'An additional mouse button interrupted the drag')
+      pointer(hue, 'pointermove', { buttons: remaining, button: 0 })
+      pointer(hue, 'pointermove', { buttons: remaining, button: -1 })
+      assert(changes === 2, 'A secondary button kept the drag alive')
+    })
+  }
+
+  for (const remaining of [0, 2]) {
+    test(`releasing the pen tip ends a drag with buttons=${remaining}`, () => {
+      const changes = []
+      const picker = mount({ onChange: color => changes.push(color) })
+      const hue = control(picker, '.oe-color-hue')
+      // Model a standards-shaped pen stream without actual hardware capture.
+      hue.setPointerCapture = () => {}
+      hue.hasPointerCapture = () => false
+      const pen = { pointerType: 'pen' }
+      const listeners = trackDragListeners()
+      try {
+        pointer(hue, 'pointerdown', { ...pen, buttons: 1 })
+        pointer(hue, 'pointermove', { ...pen, buttons: 3, button: -1 })
+        assert(changes.length === 2, 'The pen barrel button interrupted tip contact')
+        pointer(hue, 'pointermove', { ...pen, buttons: remaining, button: 0 })
+        pointer(hue, 'pointermove', { ...pen, buttons: remaining, button: -1 })
+        assert(changes.length === 2, 'Pen hover after tip release changed the color')
+        assert(listeners.count() === 0, 'Tip release retained drag listeners')
+        pointer(hue, 'pointerdown', { ...pen, pointerId: 12, buttons: 1 })
+        pointer(hue, 'pointerup', { ...pen, pointerId: 12, buttons: 0 })
+        assert(changes.length === 3, 'Retired pen drag blocked the next contact')
+      } finally {
+        picker.destroy()
+        listeners.restore()
+      }
+    })
+  }
+
+  test('capture loss on a previous target does not end the active slider drag', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    const previous = control(picker, '.oe-color-alpha')
+    pointer(hue, 'pointerdown')
+    pointer(previous, 'lostpointercapture')
+    pointer(hue, 'pointermove', { clientX: hue.getBoundingClientRect().left })
+    pointer(hue, 'pointerup')
+    assert(changes === 2, 'The previous capture owner interrupted the new drag')
+  })
+
+  test('pen barrel buttons and canceled presses leave the color unchanged', () => {
+    let changes = 0
+    const picker = mount({ onChange: () => changes++ })
+    const hue = control(picker, '.oe-color-hue')
+    pointer(hue, 'pointerdown', { pointerType: 'pen', button: 2, buttons: 2 })
+    pointer(hue, 'pointerup')
+    hue.addEventListener('pointerdown', event => event.preventDefault(), { capture: true, once: true })
+    pointer(hue, 'pointerdown')
+    pointer(hue, 'pointerup')
+    assert(changes === 0, 'An already handled pointer changed the color')
+  })
 
   test('right mouse button cannot start a drag', () => {
     let changed = 0
@@ -279,6 +563,37 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(changed.at(-1) === 'rgb(153, 77, 77)', 'The color does not match the selected point')
   })
 
+  test('alpha slider announces the same rounded percentage as the CSS value', () => {
+    const picker = mount()
+    picker.open('#ff0000', 0.145)
+    const alpha = control(picker, '.oe-color-alpha')
+    assert(alpha.getAttribute('aria-valuenow') === '15', 'Expected 15% for 0.145')
+  })
+
+  for (const [initial, key, expected] of [
+    [0.145, 'ArrowRight', 0.16],
+    [0.575, 'PageDown', 0.48],
+    [0.145 - 1e-12, 'ArrowRight', 0.15],
+  ]) {
+    test(`opacity keeps decimal precision from ${initial} on ${key}`, () => {
+      const changed = []
+      const picker = mount({ onChange: color => changed.push(color) })
+      picker.open('#ff0000', initial)
+      press(control(picker, '.oe-color-alpha'), key)
+      assert(changed.at(-1) === `rgba(255, 0, 0, ${expected})`, `Unexpected color: ${changed.at(-1)}`)
+    })
+  }
+
+  test('coarse opacity steps reach fully opaque red without a residual alpha channel', () => {
+    const changed = []
+    const picker = mount({ onChange: color => changed.push(color) })
+    const alpha = control(picker, '.oe-color-alpha')
+    press(alpha, 'Home')
+    for (let i = 0; i < 10; i++) press(alpha, 'PageUp')
+    assert(control(picker, '.oe-color-hex').value === '#ff0000', 'Opaque HEX still has an alpha byte')
+    assert(changed.at(-1) === 'rgb(255, 0, 0)', 'Opaque color did not match End')
+  })
+
   test('the hue keyboard wraps at red and supports coarse steps and endpoints', () => {
     const picker = mount()
     const hue = control(picker, '.oe-color-hue')
@@ -302,6 +617,91 @@ export async function runColorPickerRegressions(ColorPicker) {
     assert(input.getAttribute('aria-invalid') !== 'true', 'Corrected input remained marked invalid')
   })
 
+  test('apply reads the visible field even after edits without an input event', () => {
+    const applied = []
+    const picker = mount({ onApply: value => applied.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    // Form restoration or a host script can set the DOM value silently.
+    input.value = 'invalid'
+    press(input, 'Enter')
+    assert(applied.length === 0 && input.getAttribute('aria-invalid') === 'true', 'Applied a stale valid color')
+    input.value = '#00ff00'
+    control(picker, '.oe-color-btn--apply').click()
+    assert(applied.length === 1 && applied[0] === 'rgb(0, 255, 0)', 'Ignored the restored field value')
+  })
+
+  test('the format button exposes its current visible format in its accessible name', () => {
+    const picker = mount()
+    const button = control(picker, '.oe-color-format')
+    for (const [index, format] of ['HEX', 'RGB', 'HSL', 'HEX'].entries()) {
+      assert(button.textContent === format, 'Unexpected visible format')
+      assert(button.getAttribute('aria-label')?.startsWith(format + ', '), 'The accessible name did not announce ' + format)
+      assert(button.getAttribute('aria-label')?.includes('change color format'), 'Missing activation purpose')
+      if (index < 3) button.click()
+    }
+  })
+
+  test('a nested format switch only announces the surviving format once', () => {
+    const formats = []
+    const picker = mount({
+      onChange: () => control(picker, '.oe-color-format').click(),
+      onFormatChange: (_, format) => formats.push(format),
+    })
+    control(picker, '.oe-color-hex').value = '#00ff00'
+    const button = control(picker, '.oe-color-format')
+    button.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))
+    assert(button.textContent === 'HSL', 'Nested switch did not finish')
+    assert(button.getAttribute('aria-label')?.startsWith('HSL, '), 'Nested switch exposed stale format')
+    assert(formats.join() === 'HSL', 'Announced stale or duplicate format: ' + formats)
+  })
+
+  test('cancelled action clicks leave the draft and active screen pick alone', () => {
+    const mock = mockEyeDropper()
+    try {
+      const actions = []
+      const picker = mount({
+        onApply: () => actions.push('apply'), onRemove: () => actions.push('remove'),
+        onFormatChange: () => actions.push('format'),
+      })
+      const input = control(picker, '.oe-color-hex')
+      input.value = 'lime'
+      control(picker, '.oe-color-btn--eyedropper').click()
+      picker.element.addEventListener('click', event => event.preventDefault(), true)
+      for (const selector of ['.oe-color-format', '.oe-color-btn--apply', '.oe-color-btn--remove', '.oe-color-btn--eyedropper']) {
+        control(picker, selector).click()
+      }
+      assert(actions.length === 0, 'Cancelled actions fired: ' + actions)
+      assert(input.value === 'lime', 'Cancelled click replaced the draft')
+      assert(mock.pending.length === 1 && !mock.pending[0].signal.aborted, 'Cancelled click replaced the screen pick')
+    } finally { mock.restore() }
+  })
+
+  test('format switching reads the visible draft without applying a stale color', () => {
+    const formats = []
+    const picker = mount({ onFormatChange: value => formats.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    const format = control(picker, '.oe-color-format')
+    input.value = 'invalid'
+    format.click()
+    assert(input.value === 'invalid' && input.getAttribute('aria-invalid') === 'true', 'Lost the invalid draft')
+    assert(formats.length === 0, 'Announced a color for an invalid draft')
+    input.value = '#00ff00'
+    format.click()
+    assert(input.value === 'rgb(0, 255, 0)' && formats[0] === input.value, 'Converted a stale color')
+  })
+
+  test('a format change reports a silently restored color exactly once', () => {
+    const changes = []
+    const picker = mount({ onChange: value => changes.push(value) })
+    const format = control(picker, '.oe-color-format')
+    control(picker, '.oe-color-hex').value = '#00ff00'
+    format.click()
+    assert(changes.length === 1 && changes[0] === 'rgb(0, 255, 0)', 'Host preview is stale')
+    enter(picker, '#0000ff')
+    format.click()
+    assert(changes.length === 2 && changes[1] === 'rgb(0, 0, 255)', 'Repeated a previous input change')
+  })
+
   test('Enter preserves an untouched color after switching to rounded HSL display', () => {
     const applied = []
     const picker = mount({ onApply: value => applied.push(value) })
@@ -318,6 +718,7 @@ export async function runColorPickerRegressions(ColorPicker) {
     { input: '#f000', expected: 'rgba(255, 0, 0, 0)', opaque: 'rgb(255, 0, 0)' },
     { input: 'rgb(18 52 86 / 25%)', expected: 'rgba(18, 52, 86, 0.25)' },
     { input: 'rgb(100% 0 50% / .4)', expected: 'rgba(255, 0, 128, 0.4)' },
+    { input: 'rgb(105.5 13.4999 198.5 / .5)', expected: 'rgba(106, 13, 199, 0.5)' },
     { input: 'rgba(2.55e2 +0 0 / 5e-1)', expected: 'rgba(255, 0, 0, 0.5)' },
     { input: 'rgb(18 52 86 / 0%)', expected: 'rgba(18, 52, 86, 0)', opaque: 'rgb(18, 52, 86)' },
     { input: 'hsl(.5turn 100% 50% / 25%)', expected: 'rgba(0, 255, 255, 0.25)' },
@@ -379,6 +780,9 @@ export async function runColorPickerRegressions(ColorPicker) {
       'hsl(120, 100% 50%)', 'hsl(120 100%, 50% / .5)',
       'oklch(50%, .1, 30)', 'oklch(50% .1 / 30)', 'oklch(50% .1 30 // .5)',
       'red / .5', '#12345', 'blacK', 'oKlch(50% 0 0)',
+      'rgb(255,\u00a00,0)', 'rgb(255 0 0\u00a0/ .5)', 'rgb(\u00a0255 0 0)',
+      'rgba(255,0,0,\u2003.5)', 'hsl(120\u00a0,100%,50%)',
+      'hsl(120 100% 50% / \u202f50%)', 'oklch(50% 0 0\u00a0)', 'oklch(50% 0 0 / \u20070.5)',
     ]
     for (const value of invalid) {
       const input = enter(picker, value)
@@ -393,6 +797,51 @@ export async function runColorPickerRegressions(ColorPicker) {
     picker.open('#123456')
     control(picker, '.oe-color-btn--apply').click()
     assert(applied.at(-1) === 'rgb(18, 52, 86)', 'Invalid input left the picker unusable')
+  })
+
+  test('the value input leaves Tab to host focus management without exposing handled keys', () => {
+    const applied = []
+    const picker = mount({ onApply: color => applied.push(color) })
+    const input = control(picker, '.oe-color-hex')
+    const seen = []
+    const listener = event => seen.push([event.key, event.shiftKey])
+    document.body.addEventListener('keydown', listener)
+    try {
+      for (const shiftKey of [false, true]) {
+        const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+        input.dispatchEvent(tab)
+        assert(!tab.defaultPrevented, 'The picker prevented native Tab navigation')
+      }
+      press(input, 'ArrowLeft')
+      press(input, 'a')
+      press(input, 'Enter')
+      assert(applied.join() === 'rgb(255, 0, 0)', 'Enter did not apply the current color')
+      press(input, 'Escape')
+      assert(picker.element.style.display === 'none', 'Escape did not close the picker')
+      assert(JSON.stringify(seen) === JSON.stringify([['Tab', false], ['Tab', true]]),
+        'Host did not receive only unhandled Tab directions: ' + JSON.stringify(seen))
+    } finally { document.body.removeEventListener('keydown', listener) }
+  })
+
+  test('sliders respect host shortcuts, canceled events and IME confirmation', () => {
+    const changes = []
+    const picker = mount({ onChange: color => changes.push(color) })
+    for (const selector of ['.oe-color-hue', '.oe-color-sv', '.oe-color-alpha']) {
+      const slider = control(picker, selector)
+      for (const flags of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }, { keyCode: 229 }]) {
+        const event = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true, ...flags })
+        if (flags.keyCode) Object.defineProperty(event, 'keyCode', { value: flags.keyCode })
+        slider.dispatchEvent(event)
+        assert(!event.defaultPrevented, selector + ' consumed a host or IME shortcut')
+      }
+      const handled = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+      handled.preventDefault()
+      slider.dispatchEvent(handled)
+      assert(changes.length === 0, selector + ' changed the color')
+    }
+    const hue = control(picker, '.oe-color-hue')
+    press(hue, 'ArrowRight', { shiftKey: true })
+    assert(changes.length === 1 && hue.getAttribute('aria-valuenow') === '10', 'Shift step changed')
   })
 
   test('IME Escape on a toolbar control leaves the current draft open', () => {
@@ -412,6 +861,238 @@ export async function runColorPickerRegressions(ColorPicker) {
     const picker = mount({ onApply: () => applied++ })
     press(control(picker, '.oe-color-hex'), 'Enter', { isComposing: true })
     assert(applied === 0, 'IME composition confirmation applied the color')
+  })
+
+  test('an active composition session shields Enter and Escape even without key event flags', () => {
+    const applied = []
+    const picker = mount({ onApply: color => applied.push(color) })
+    const input = control(picker, '.oe-color-hex')
+    const keys = []
+    const onKey = event => keys.push(event.key)
+    document.body.addEventListener('keydown', onKey)
+    try {
+      input.focus()
+      input.dispatchEvent(new window.CompositionEvent('compositionstart', { bubbles: true }))
+      for (const key of ['Enter', 'Escape', 'Tab']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing: false })
+        input.dispatchEvent(event)
+        assert(!event.defaultPrevented, `Composition consumed ${key}`)
+      }
+      assert(applied.length === 0 && picker.element.style.display !== 'none', 'Composition applied or closed the picker')
+      assert(keys.join() === 'Enter,Escape,Tab', 'Composition intercepted host keys')
+      input.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }))
+      press(input, 'Enter', { ctrlKey: true })
+      assert(applied.length === 0, 'Composition end changed host shortcut handling')
+      press(input, 'Enter')
+      assert(applied.join() === 'rgb(255, 0, 0)', 'Enter did not recover after compositionend')
+      press(input, 'Escape')
+      assert(picker.element.style.display === 'none', 'Escape did not recover after compositionend')
+    } finally { document.body.removeEventListener('keydown', onKey) }
+  })
+
+  for (const interruption of ['blur', 'reopen', 'close/reopen']) {
+    test(`a ${interruption} retires an abandoned composition session`, () => {
+      const applied = []
+      const picker = mount({ onApply: color => applied.push(color) })
+      const input = control(picker, '.oe-color-hex')
+      const other = document.createElement('button')
+      document.body.append(other)
+      try {
+        input.focus()
+        input.dispatchEvent(new window.CompositionEvent('compositionstart', { bubbles: true }))
+        if (interruption === 'blur') { other.focus(); input.focus() }
+        else {
+          if (interruption === 'close/reopen') picker.close()
+          picker.open('#123456')
+          input.focus()
+        }
+        press(input, 'Enter')
+        assert(applied.join() === (interruption === 'blur' ? 'rgb(255, 0, 0)' : 'rgb(18, 52, 86)'), 'Abandoned composition blocked the new value')
+      } finally { other.remove() }
+    })
+  }
+
+  test('invalid open preserves an active composition session and the current value', () => {
+    const applied = []
+    const picker = mount({ onApply: color => applied.push(color) })
+    const input = control(picker, '.oe-color-hex')
+    input.focus()
+    input.dispatchEvent(new window.CompositionEvent('compositionstart', { bubbles: true }))
+    try { picker.open('invalid') } catch { /* expected invalid color */ }
+    press(input, 'Enter')
+    assert(applied.length === 0, 'Rejected open reset composition state')
+    input.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }))
+    press(input, 'Enter')
+    assert(applied.join() === 'rgb(255, 0, 0)', 'Rejected open changed the current color')
+  })
+
+  function composingInput(input, value, data, isComposing = true) {
+    input.value = value
+    input.dispatchEvent(new window.InputEvent('input', {
+      bubbles: true, isComposing, inputType: 'insertCompositionText', data,
+    }))
+  }
+
+  function composition(input, type, data = '') {
+    const event = new window.CompositionEvent(type, { bubbles: true, data })
+    // Happy DOM currently omits CompositionEvent.data; model the native
+    // read-only event value explicitly there, not the picker behavior.
+    if (event.data === undefined) Object.defineProperty(event, 'data', { value: data })
+    input.dispatchEvent(event)
+  }
+
+  for (const order of ['input before compositionend', 'compositionend before input', 'same final input']) {
+    test(`IME publishes a committed draft once (${order})`, async () => {
+      const changes = [], applies = []
+      const picker = mount({ onChange: value => changes.push(value), onApply: value => applies.push(value) })
+      const input = control(picker, '.oe-color-hex')
+      const preview = control(picker, '.oe-color-preview')
+      const before = preview.style.getPropertyValue('--oe-preview-color')
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      assert(changes.length === 0 && preview.style.getPropertyValue('--oe-preview-color') === before,
+        'A provisional valid composition published a committed color')
+      if (order === 'input before compositionend') {
+        composingInput(input, 'green', 'green')
+        assert(changes.length === 0, 'Final composing input published before completion')
+        composition(input, 'compositionend', 'green')
+      } else if (order === 'compositionend before input') {
+        composition(input, 'compositionend', 'green')
+        await settle()
+        assert(changes.length === 0, 'A not-yet-updated final field committed the old provisional composition')
+        composingInput(input, 'green', 'green', false)
+      } else {
+        composition(input, 'compositionend', 'blue')
+      }
+      await settle()
+      const expected = order === 'same final input' ? 'rgb(0, 0, 255)' : 'rgb(0, 128, 0)'
+      assert(changes.join() === expected, 'Expected exactly one completed color: ' + changes.join(' | '))
+      composingInput(input, input.value, order === 'same final input' ? 'blue' : 'green', false)
+      await settle()
+      assert(changes.join() === expected, 'Duplicate final input emitted a second committed change')
+      press(input, 'Enter')
+      assert(applies.join() === expected, 'Completed IME draft could not be applied')
+      enter(picker, 'yellow')
+      assert(changes.at(-1) === 'rgb(255, 255, 0)' && changes.length === 2, 'Ordinary live input no longer commits')
+    })
+  }
+
+  test('a composition with only a final input still commits it once', async () => {
+    const changes = []
+    const picker = mount({ onChange: value => changes.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    input.focus(); composition(input, 'compositionstart')
+    composition(input, 'compositionend', 'blue'); await settle()
+    assert(changes.length === 0, 'Composition with no field edit emitted a color')
+    composingInput(input, 'blue', 'blue', false); await settle()
+    composingInput(input, 'blue', 'blue', false)
+    assert(changes.join() === 'rgb(0, 0, 255)', 'Final-only composition lost or duplicated its color')
+  })
+
+  for (const finalValue of ['', '#ff0000']) {
+    test(`cancelled composition leaves the prior model and draft validity (${finalValue || 'empty'})`, async () => {
+      const changes = [], applies = []
+      const picker = mount({ onChange: value => changes.push(value), onApply: value => applies.push(value) })
+      const input = control(picker, '.oe-color-hex')
+      const preview = control(picker, '.oe-color-preview')
+      const before = preview.style.getPropertyValue('--oe-preview-color')
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      composingInput(input, finalValue, '')
+      composition(input, 'compositionend', '')
+      await settle()
+      assert(changes.length === 0 && preview.style.getPropertyValue('--oe-preview-color') === before,
+        'Cancelled composition left a provisional color in the model')
+      assert((input.getAttribute('aria-invalid') === 'true') === !finalValue, 'Cancelled draft validity was stale')
+      press(input, 'Enter')
+      assert(applies.join() === (finalValue ? 'rgb(255, 0, 0)' : ''), 'Cancelled draft applied a provisional color')
+    })
+  }
+
+  test('a completed composition followed by blur still commits once', async () => {
+    const changes = []
+    const picker = mount({ onChange: value => changes.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    const other = document.createElement('button'); document.body.append(other)
+    try {
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      composition(input, 'compositionend', 'blue')
+      other.focus(); await settle()
+      assert(changes.join() === 'rgb(0, 0, 255)', 'Blur lost or duplicated the completed composition')
+      assert(document.activeElement === other, 'Composition completion stole host focus')
+    } finally { other.remove() }
+  })
+
+  for (const action of ['reopen', 'close/reopen', 'slider']) {
+    test(`a newer ${action} owns color instead of a queued completed composition`, async () => {
+      const changes = [], applies = []
+      const picker = mount({ onChange: value => changes.push(value), onApply: value => applies.push(value) })
+      const input = control(picker, '.oe-color-hex')
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      composition(input, 'compositionend', 'blue')
+      if (action === 'slider') press(control(picker, '.oe-color-hue'), 'PageUp')
+      else {
+        if (action === 'close/reopen') picker.close()
+        picker.open('#123456')
+      }
+      await settle()
+      const expected = action === 'slider' ? 'rgb(255, 43, 0)' : 'rgb(18, 52, 86)'
+      assert(changes.join() === (action === 'slider' ? expected : ''), 'Superseded composition emitted a color: ' + changes.join(' | '))
+      press(input, 'Enter')
+      assert(applies.join() === expected, 'Queued composition replaced a newer interaction')
+    })
+  }
+
+  test('Apply leaves an active IME candidate intact until composition commits', async () => {
+    const changes = [], applies = []
+    const picker = mount({ onChange: value => changes.push(value), onApply: value => applies.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    const apply = control(picker, '.oe-color-btn--apply')
+    input.focus(); composition(input, 'compositionstart')
+    composingInput(input, 'blue', 'blue')
+    apply.click()
+    assert(applies.length === 0 && changes.length === 0, 'Apply submitted an unconfirmed IME candidate')
+    assert(input.value === 'blue', 'Apply overwrote the composing text')
+    composition(input, 'compositionend', 'blue'); await settle()
+    apply.click()
+    assert(changes.join() === 'rgb(0, 0, 255)' && applies.join() === 'rgb(0, 0, 255)',
+      'A completed composition must change and apply the final color once')
+  })
+
+  test('format switching during active composition uses the committed color and retires the draft', async () => {
+    const changes = [], formats = [], applies = []
+    const picker = mount({ onChange: value => changes.push(value), onFormatChange: (value, format) => formats.push([value, format]), onApply: value => applies.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    input.focus(); composition(input, 'compositionstart')
+    composingInput(input, 'blue', 'blue')
+    control(picker, '.oe-color-format').click()
+    composition(input, 'compositionend', 'blue'); await settle()
+    assert(changes.length === 0 && formats.length === 1 && formats[0][1] === 'RGB', 'Format switch published a provisional color')
+    assert(input.value === 'rgb(255, 0, 0)', 'Format switch used the unfinished draft')
+    press(input, 'Enter')
+    assert(applies.join() === 'rgb(255, 0, 0)', 'Retired composition blocked the new format')
+  })
+
+  test('a superseding screen-pick request cannot be cancelled by composition completion', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      const input = control(picker, '.oe-color-hex'), button = control(picker, '.oe-color-btn--eyedropper')
+      button.click()
+      mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+      input.focus(); composition(input, 'compositionstart')
+      composingInput(input, 'blue', 'blue')
+      composition(input, 'compositionend', 'blue'); await settle()
+      assert(changes.length === 0 && mock.pending.length === 2 && !mock.pending[1].signal.aborted,
+        'Superseded composing draft cancelled or replaced the current screen pick')
+      mock.pending[1].resolve({ sRGBHex: '#00ff00' }); await settle()
+      assert(changes.join() === 'rgb(0, 255, 0)' && input.value === '#00ff00', 'Current mocked screen selection lost ownership')
+      mock.pending[0].resolve({ sRGBHex: '#0000ff' }); await settle()
+      assert(changes.length === 1, 'Retired mocked screen-selection result escaped')
+    } finally { mock.restore() }
   })
 
   test('IME keys with keyCode 229 cannot apply or close the picker', () => {
@@ -501,6 +1182,144 @@ export async function runColorPickerRegressions(ColorPicker) {
     })
   }
 
+  test('applying a color retires an unfinished screen pick even if the picker stays open', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const applied = [], changes = []
+      const picker = mount({ onApply: color => applied.push(color), onChange: color => changes.push(color) })
+      control(picker, '.oe-color-btn--eyedropper').click()
+      control(picker, '.oe-color-btn--apply').click()
+      mock.pending[0].resolve({ sRGBHex: '#0000ff' })
+      await settle()
+      assert(applied.length === 1 && applied[0] === 'rgb(255, 0, 0)', 'Apply did not commit the displayed color')
+      assert(changes.length === 0, 'A late screen pick changed the committed color')
+      assert(mock.pending[0].signal.aborted, 'Apply did not release the pending screen pick')
+    } finally { mock.restore() }
+  })
+
+  test('removing a color cancels a screen pick even when the host keeps the picker open', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const actions = []
+      const picker = mount({ onRemove: () => actions.push('removed'), onChange: color => actions.push(color) })
+      control(picker, '.oe-color-btn--eyedropper').click()
+      control(picker, '.oe-color-btn--remove').click()
+      mock.pending[0].resolve({ sRGBHex: '#0000ff' })
+      await settle()
+      assert(actions.length === 1 && actions[0] === 'removed', 'An obsolete pick restored the removed color')
+      assert(mock.pending[0].signal.aborted, 'Remove did not release the pending screen pick')
+    } finally { mock.restore() }
+  })
+
+  test('a late EyeDropper result cannot replace a newer draft or slider edit', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      const input = control(picker, '.oe-color-hex')
+      const button = control(picker, '.oe-color-btn--eyedropper')
+      for (const edit of [
+        () => enter(picker, '#12'),
+        () => enter(picker, '#0000ff'),
+        () => press(control(picker, '.oe-color-alpha'), 'ArrowLeft'),
+        () => pointer(control(picker, '.oe-color-hue'), 'pointerdown'),
+      ]) {
+        button.click()
+        const request = mock.pending.at(-1)
+        edit()
+        const edited = input.value
+        request.resolve({ sRGBHex: '#00ff00' })
+        await settle()
+        assert(input.value === edited, 'An earlier screen pick overwrote the latest edit')
+        assert(request.signal.aborted, 'The edit left the old screen pick active')
+      }
+    } finally { mock.restore() }
+  })
+
+  test('closing during EyeDropper cancellation prevents a replacement from opening', () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      const button = control(picker, '.oe-color-btn--eyedropper')
+      button.click()
+      mock.pending[0].signal.addEventListener('abort', () => picker.close())
+      button.click()
+      assert(mock.pending.length === 1, 'The closed picker started a second screen pick')
+      assert(picker.element.style.display === 'none', 'The picker reopened during cancellation')
+    } finally { mock.restore() }
+  })
+
+  test('a newer open from an abort listener wins over the interrupted open', () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      control(picker, '.oe-color-btn--eyedropper').click()
+      mock.pending[0].signal.addEventListener('abort', () => picker.open('#0000ff'))
+      picker.open('#00ff00')
+      assert(control(picker, '.oe-color-hex').value === '#0000ff', 'The interrupted open replaced a newer color')
+    } finally { mock.restore() }
+  })
+
+  for (const [selector, key, committedCss, committedHex] of [
+    ['.oe-color-hue', 'ArrowRight', 'rgb(255, 4, 0)', '#ff0400'],
+    ['.oe-color-sv', 'ArrowDown', 'rgb(252, 0, 0)', '#fc0000'],
+    ['.oe-color-alpha', 'ArrowLeft', 'rgba(255, 0, 0, 0.99)', '#ff0000fc'],
+  ]) {
+    for (const replacePick of [false, true]) {
+      test(`${selector} keyboard edit ${replacePick ? 'yields to a replacement screen pick' : 'commits after retiring a screen pick'}`, async () => {
+        const mock = mockEyeDropper()
+        try {
+          const applied = [], changed = []
+          const picker = mount({ onApply: color => applied.push(color), onChange: color => changed.push(color) })
+          const button = control(picker, '.oe-color-btn--eyedropper')
+          const input = control(picker, '.oe-color-hex')
+          button.click()
+          if (replacePick) {
+            mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+          }
+          press(control(picker, selector), key)
+          assert(mock.pending.length === (replacePick ? 2 : 1), 'Wrong screen-pick ownership')
+          assert(mock.pending[0].signal.aborted, 'The previous screen pick was not cancelled')
+          if (replacePick) assert(!mock.pending[1].signal.aborted, 'The newer screen pick was cancelled too')
+          const expected = replacePick ? 'rgb(255, 0, 0)' : committedCss
+          assert(input.value === (replacePick ? '#ff0000' : committedHex), 'The displayed draft changed incorrectly')
+          assert(JSON.stringify(changed) === JSON.stringify(replacePick ? [] : [expected]), 'Wrong committed change callback')
+
+          for (const request of mock.pending) request.reject(new DOMException('Cancelled', 'AbortError'))
+          await settle()
+          control(picker, '.oe-color-btn--apply').click()
+          assert(applied.length === 1 && applied[0] === expected, 'Apply returned a hidden keyboard edit: ' + applied.join())
+        } finally { mock.restore() }
+      })
+    }
+  }
+
+  test('switching an untouched display format keeps a pending screen pick', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      control(picker, '.oe-color-btn--eyedropper').click()
+      control(picker, '.oe-color-format').click()
+      assert(!mock.pending[0].signal.aborted, 'Changing format cancelled the pending selection')
+      mock.pending[0].resolve({ sRGBHex: '#00ff00' })
+      await settle()
+      assert(control(picker, '.oe-color-hex').value === 'rgb(0, 255, 0)', 'Lost the new screen color')
+    } finally { mock.restore() }
+  })
+
+  test('switching format after typing a valid draft keeps a pending screen pick', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      enter(picker, '#123456')
+      control(picker, '.oe-color-btn--eyedropper').click()
+      control(picker, '.oe-color-format').click()
+      assert(!mock.pending[0].signal.aborted, 'Changing format cancelled the pending selection')
+      mock.pending[0].resolve({ sRGBHex: '#00ff00' })
+      await settle()
+      assert(control(picker, '.oe-color-hex').value === 'rgb(0, 255, 0)', 'Lost the new screen color')
+    } finally { mock.restore() }
+  })
+
   test('a new EyeDropper request aborts its predecessor', async () => {
     const mock = mockEyeDropper()
     let picker
@@ -535,6 +1354,278 @@ export async function runColorPickerRegressions(ColorPicker) {
     } finally {
       picker?.destroy()
       mock.restore()
+    }
+  })
+
+  test('a committed or removed color cannot be overwritten by an older slider drag', () => {
+    for (const action of ['apply', 'remove']) {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      const hue = control(picker, '.oe-color-hue')
+      pointer(hue, 'pointerdown')
+      control(picker, '.oe-color-btn--' + action).click()
+      pointer(hue, 'pointermove', { clientX: hue.getBoundingClientRect().left })
+      assert(changes.length === 1, action + ' left a stale drag active')
+      pointer(hue, 'pointerdown', { pointerId: 12 })
+      assert(changes.length === 2, 'The next drag was blocked')
+      picker.destroy()
+    }
+  })
+
+  test('starting a screen pick retires the previous pointer interaction', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      const hue = control(picker, '.oe-color-hue')
+      pointer(hue, 'pointerdown')
+      control(picker, '.oe-color-btn--eyedropper').click()
+      pointer(hue, 'pointermove')
+      const request = mock.pending[0]
+      request.resolve({ sRGBHex: '#0000ff' })
+      await settle()
+      assert(!request.signal.aborted, 'A stale slider move aborted the new screen pick')
+      assert(control(picker, '.oe-color-hex').value === '#0000ff', 'The picked color was lost')
+    } finally { mock.restore() }
+  })
+
+  test('editing by text or keyboard supersedes a held pointer on another slider', () => {
+    const picker = mount()
+    const hue = control(picker, '.oe-color-hue')
+    const input = control(picker, '.oe-color-hex')
+    for (const edit of [
+      () => enter(picker, '#12'),
+      () => press(control(picker, '.oe-color-alpha'), 'ArrowLeft'),
+    ]) {
+      pointer(hue, 'pointerdown')
+      edit()
+      const current = input.value
+      pointer(hue, 'pointermove', { clientX: hue.getBoundingClientRect().left })
+      assert(input.value === current, 'The previous pointer move overwrote the latest edit')
+      pointer(hue, 'pointerup')
+    }
+  })
+
+  test('reading a screen pick result cannot replace a color opened by the host', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const changes = []
+      const picker = mount({ onChange: value => changes.push(value) })
+      control(picker, '.oe-color-btn--eyedropper').click()
+      mock.pending[0].resolve({ get sRGBHex() {
+        picker.open('#0000ff')
+        return '#00ff00'
+      } })
+      await settle()
+      assert(control(picker, '.oe-color-hex').value === '#0000ff', 'The stale pick replaced the new color')
+      assert(changes.length === 0, 'The stale pick emitted a change')
+    } finally { mock.restore() }
+  })
+
+  for (const action of ['input', 'apply', 'format']) {
+    test(`invalid visible draft remains marked when ${action} yields to a replacement screen pick`, async () => {
+      const mock = mockEyeDropper()
+      try {
+        const applied = [], changed = [], formats = []
+        const picker = mount({ onApply: color => applied.push(color), onChange: color => changed.push(color), onFormatChange: color => formats.push(color) })
+        const button = control(picker, '.oe-color-btn--eyedropper')
+        const input = control(picker, '.oe-color-hex')
+        button.click()
+        mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+        if (action === 'input') enter(picker, 'invalid')
+        else {
+          input.value = 'invalid'
+          control(picker, action === 'apply' ? '.oe-color-btn--apply' : '.oe-color-format').click()
+        }
+        assert(mock.pending.length === 2 && mock.pending[0].signal.aborted && !mock.pending[1].signal.aborted, 'Wrong replacement ownership')
+        assert(input.value === 'invalid' && input.getAttribute('aria-invalid') === 'true', 'Visible invalid draft lost its error indication')
+        assert(applied.length === 0 && changed.length === 0 && formats.length === 0, 'Superseded action committed a color')
+        mock.pending[1].reject(new DOMException('Cancelled', 'AbortError'))
+        await settle()
+        assert(input.value === 'invalid' && input.getAttribute('aria-invalid') === 'true', 'Cancelling replacement cleared the invalid draft indication')
+        control(picker, '.oe-color-btn--apply').click()
+        press(input, 'Enter')
+        assert(applied.length === 0, 'Invalid draft applied an earlier color')
+        enter(picker, '#0000ff')
+        assert(input.getAttribute('aria-invalid') !== 'true', 'Corrected draft remained marked invalid')
+        assert(changed.length === 1 && changed[0] === 'rgb(0, 0, 255)', 'Corrected draft did not commit exactly once')
+        control(picker, '.oe-color-btn--apply').click()
+        assert(applied.length === 1 && applied[0] === 'rgb(0, 0, 255)', 'Corrected value could not be applied')
+      } finally { mock.restore() }
+    })
+  }
+
+  test('invalid retired text does not mark a newer valid open during screen-pick cancellation', () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      control(picker, '.oe-color-btn--eyedropper').click()
+      mock.pending[0].signal.addEventListener('abort', () => picker.open('#0000ff'), { once: true })
+      const input = enter(picker, 'invalid')
+      assert(input.value === '#0000ff' && input.getAttribute('aria-invalid') !== 'true', 'A retired draft marked the replacement color invalid')
+    } finally { mock.restore() }
+  })
+
+  for (const text of ['invalid', '#123456']) {
+    test(`a newer successful screen pick owns a superseded ${text === 'invalid' ? 'invalid' : 'valid'} draft`, async () => {
+      const mock = mockEyeDropper()
+      try {
+        const changed = []
+        const picker = mount({ onChange: color => changed.push(color) })
+        const button = control(picker, '.oe-color-btn--eyedropper')
+        button.click()
+        mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+        const input = enter(picker, text)
+        assert(input.value === text && (input.getAttribute('aria-invalid') === 'true') === (text === 'invalid'), 'The current visible draft had the wrong validity')
+        assert(changed.length === 0 && mock.pending.length === 2 && !mock.pending[1].signal.aborted, 'The retired text took precedence over the new picker')
+        mock.pending[1].resolve({ sRGBHex: '#00ff00' })
+        await settle()
+        assert(input.value === '#00ff00' && input.getAttribute('aria-invalid') !== 'true', 'The accepted screen color did not replace the draft')
+        assert(changed.length === 1 && changed[0] === 'rgb(0, 255, 0)', 'The newer pick did not commit exactly once')
+      } finally { mock.restore() }
+    })
+  }
+
+  for (const action of ['input', 'apply', 'format']) {
+    test(`corrected visible draft clears stale invalid indication when ${action} yields to a replacement screen pick`, async () => {
+      const mock = mockEyeDropper()
+      try {
+        const applied = [], changed = [], formats = []
+        const picker = mount({ onApply: color => applied.push(color), onChange: color => changed.push(color), onFormatChange: color => formats.push(color) })
+        const button = control(picker, '.oe-color-btn--eyedropper')
+        const input = enter(picker, 'invalid')
+        assert(input.getAttribute('aria-invalid') === 'true', 'Invalid starting draft was not marked')
+        button.click()
+        mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+        if (action === 'input') enter(picker, '#123456')
+        else {
+          input.value = '#123456'
+          control(picker, action === 'apply' ? '.oe-color-btn--apply' : '.oe-color-format').click()
+        }
+        assert(mock.pending.length === 2 && mock.pending[0].signal.aborted && !mock.pending[1].signal.aborted, 'Wrong replacement ownership')
+        assert(input.value === '#123456' && input.getAttribute('aria-invalid') !== 'true', 'The corrected visible draft retained an invalid indication')
+        assert(applied.length === 0 && changed.length === 0 && formats.length === 0, 'Superseded action committed a color')
+        mock.pending[1].reject(new DOMException('Cancelled', 'AbortError'))
+        await settle()
+        assert(input.value === '#123456' && input.getAttribute('aria-invalid') !== 'true', 'Cancelling replacement restored the invalid indication')
+        control(picker, '.oe-color-btn--apply').click()
+        assert(applied.length === 1 && applied[0] === 'rgb(18, 52, 86)', 'Corrected visible draft could not be applied later')
+      } finally { mock.restore() }
+    })
+  }
+
+
+  for (const [format, switches] of [['HEX', 0], ['RGB', 1], ['HSL', 2]]) {
+    for (const action of ['input', 'apply']) {
+      for (const hostValidity of [false, true]) {
+        test(`restoring the exact synced ${format} draft during superseded ${action} preserves current validity (host=${hostValidity})`, async () => {
+          const mock = mockEyeDropper()
+          try {
+            const applied = [], changed = [], formats = []
+            const picker = mount({ onApply: color => applied.push(color), onChange: color => changed.push(color), onFormatChange: color => formats.push(color) })
+            picker.open('rgb(18.5 52.125 86.75 / .145)')
+            const formatButton = control(picker, '.oe-color-format')
+            for (let i = 0; i < switches; i++) formatButton.click()
+            assert(formatButton.textContent === format, 'Wrong starting format')
+            formats.length = 0
+            const input = control(picker, '.oe-color-hex')
+            const synced = input.value
+            const preview = control(picker, '.oe-color-preview')
+            const originalPreview = preview.style.getPropertyValue('--oe-preview-color')
+            enter(picker, 'invalid')
+            assert(input.getAttribute('aria-invalid') === 'true', 'Invalid starting draft was not marked')
+
+            if (hostValidity) {
+              input.setAttribute('aria-invalid', 'grammar')
+              input.setCustomValidity('Host validation')
+            }
+            const screen = control(picker, '.oe-color-btn--eyedropper')
+            const apply = control(picker, '.oe-color-btn--apply')
+            screen.click()
+            mock.pending[0].signal.addEventListener('abort', () => screen.click(), { once: true })
+            if (action === 'input') enter(picker, synced)
+            else {
+              input.value = synced
+              apply.click()
+            }
+
+            const expectedValidity = hostValidity ? 'grammar' : null
+            const expectedMessage = hostValidity ? 'Host validation' : ''
+            assert(input.value === synced && input.getAttribute('aria-invalid') === expectedValidity &&
+              input.validationMessage === expectedMessage, 'Synced valid draft retained a stale indication or lost host validation')
+            assert(preview.style.getPropertyValue('--oe-preview-color') === originalPreview, 'A retired edit changed the precise color')
+            assert(mock.pending.length === 2 && mock.pending[0].signal.aborted && !mock.pending[1].signal.aborted, 'Wrong replacement ownership')
+            assert(applied.length === 0 && changed.length === 0 && formats.length === 0, 'Superseded action committed a color')
+
+            mock.pending[1].reject(new DOMException('Cancelled', 'AbortError'))
+            await settle()
+            assert(input.value === synced && input.getAttribute('aria-invalid') === expectedValidity &&
+              input.validationMessage === expectedMessage, 'Cancelling replacement changed current validity')
+            if (!hostValidity) {
+              apply.click()
+              assert(applied.length === 1 && applied[0] === 'rgba(19, 52, 87, 0.15)', 'The original precise color could not be applied')
+              assert(preview.style.getPropertyValue('--oe-preview-color') === originalPreview, 'An exact synced display was reparsed')
+            }
+          } finally { mock.restore() }
+        })
+      }
+    }
+  }
+
+  test('a superseded valid draft does not clear unrelated host validity', async () => {
+    const mock = mockEyeDropper()
+    try {
+      const picker = mount()
+      const button = control(picker, '.oe-color-btn--eyedropper')
+      const input = enter(picker, 'invalid')
+      input.setAttribute('aria-invalid', 'grammar')
+      input.setCustomValidity('Host validation')
+      button.click()
+      mock.pending[0].signal.addEventListener('abort', () => button.click(), { once: true })
+      enter(picker, '#123456')
+      assert(input.getAttribute('aria-invalid') === 'grammar' && input.validationMessage === 'Host validation', 'The retired action cleared host validation')
+      assert(!mock.pending[1].signal.aborted, 'The retired draft canceled the new screen pick')
+      mock.pending[1].reject(new DOMException('Cancelled', 'AbortError'))
+      await settle()
+      assert(input.getAttribute('aria-invalid') === 'grammar' && input.validationMessage === 'Host validation', 'Screen pick cancellation cleared host validation')
+    } finally { mock.restore() }
+  })
+
+  test('late IME input after reopening updates validity without publishing a change', () => {
+    const changes = []
+    const picker = mount({ onChange: value => changes.push(value) })
+    const input = control(picker, '.oe-color-hex')
+    composition(input, 'compositionstart')
+    picker.close()
+    picker.open('#123456')
+    composingInput(input, 'invalid', 'invalid')
+    assert(input.getAttribute('aria-invalid') === 'true', 'Late invalid text was not marked')
+    composingInput(input, 'red', 'red')
+    assert(!input.hasAttribute('aria-invalid'), 'Corrected text kept a stale error')
+    assert(changes.length === 0, 'Superseded input committed a change')
+  })
+
+  test('valid input and Apply preserve validation installed by the host', () => {
+    const picker = mount()
+    const input = enter(picker, 'invalid')
+    input.setAttribute('aria-invalid', 'grammar')
+    input.setCustomValidity('Host validation')
+    enter(picker, 'blue')
+    assert(input.getAttribute('aria-invalid') === 'grammar', 'Editing cleared a host diagnostic')
+    press(input, 'Enter')
+    assert(input.getAttribute('aria-invalid') === 'grammar' && input.validationMessage === 'Host validation',
+      'Applying a valid color cleared a host diagnostic')
+  })
+
+  test('correcting repeated invalid edits restores pre-existing host validation', () => {
+    for (const validity of ['true', 'grammar', 'spelling', 'false']) {
+      const picker = mount()
+      const input = control(picker, '.oe-color-hex')
+      input.setAttribute('aria-invalid', validity)
+      enter(picker, 'invalid')
+      enter(picker, 'still invalid')
+      assert(input.getAttribute('aria-invalid') === 'true', 'Invalid text is not marked')
+      enter(picker, 'blue')
+      assert(input.getAttribute('aria-invalid') === validity, 'Original host validity lost: ' + validity)
     }
   })
 

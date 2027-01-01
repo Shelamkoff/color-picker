@@ -20,7 +20,10 @@
       "types": "./dist/colorMath.d.ts",
       "import": "./dist/colorMath.js"
     },
-    "./styles.css": "./dist/colorPicker.css",
+    "./styles.css": {
+      "types": "./dist/styles.d.ts",
+      "default": "./dist/colorPicker.css"
+    },
     "./package.json": "./package.json"
   },
   "files": [
