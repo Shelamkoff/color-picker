@@ -75,7 +75,8 @@ export class ColorPicker {
   /** @type {CompositionDraft | null} */
   #compositionDraft = null
   #syncedInput = ''
-  #invalidDraftMarked = false
+  /** @type {string | null | undefined} */
+  #validityBeforeDraft
   #alphaGradientColor = ''
   /** @type {{target: HTMLElement, pointerId: number, stop: () => void} | null} */
   #drag = null
@@ -431,15 +432,24 @@ export class ColorPicker {
   }
 
   #markDraftInvalid() {
-    this.#invalidDraftMarked = true
-    this.#colorInput?.setAttribute('aria-invalid', 'true')
+    const input = this.#colorInput
+    if (!input) return
+    const current = input.getAttribute('aria-invalid')
+    // Keep an existing host error and the original value across repeated edits.
+    if (current === 'true') return
+    this.#validityBeforeDraft = current
+    input.setAttribute('aria-invalid', 'true')
   }
 
   #clearDraftError() {
-    if (!this.#invalidDraftMarked) return
-    this.#invalidDraftMarked = false
+    const previous = this.#validityBeforeDraft
+    if (previous === undefined) return
+    this.#validityBeforeDraft = undefined
     // A host may have replaced our indication with its own diagnostic.
-    if (this.#colorInput?.getAttribute('aria-invalid') === 'true') this.#colorInput.removeAttribute('aria-invalid')
+    const input = this.#colorInput
+    if (input?.getAttribute('aria-invalid') !== 'true') return
+    if (previous === null) input.removeAttribute('aria-invalid')
+    else input.setAttribute('aria-invalid', previous)
   }
 
   #reconcileVisibleDraftValidity() {

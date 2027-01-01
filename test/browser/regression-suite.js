@@ -1590,6 +1590,19 @@ export async function runColorPickerRegressions(ColorPicker) {
       'Applying a valid color cleared a host diagnostic')
   })
 
+  test('correcting repeated invalid edits restores pre-existing host validation', () => {
+    for (const validity of ['true', 'grammar', 'spelling', 'false']) {
+      const picker = mount()
+      const input = control(picker, '.oe-color-hex')
+      input.setAttribute('aria-invalid', validity)
+      enter(picker, 'invalid')
+      enter(picker, 'still invalid')
+      assert(input.getAttribute('aria-invalid') === 'true', 'Invalid text is not marked')
+      enter(picker, 'blue')
+      assert(input.getAttribute('aria-invalid') === validity, 'Original host validity lost: ' + validity)
+    }
+  })
+
   for (const item of cases) {
     try {
       await item.run()
